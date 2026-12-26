@@ -18,7 +18,7 @@ That's it. The simplicity is the point. You don't need distributed systems infra
 
 ## What counts as an "active user"?
 
-In the demo, it's ghost users you simulate manually. In a real system, you'd track one of:
+The server counts sessions that sent a message in the last 30 seconds, and the demo adds the simulated users you set. Other ways to count:
 
 | Method | Best for | Accuracy |
 |---|---|---|
@@ -44,7 +44,7 @@ The threshold number should match whichever unit you pick. If you count "request
         │
 5. Response received
         │
-6. UI shows response (no banner — normal path)
+6. UI shows the response
 ```
 
 vs. when traffic is high:
@@ -60,16 +60,16 @@ vs. when traffic is high:
         │
 5. Response received
         │
-6. UI shows yellow "high demand" banner + response
+6. UI shows the response with a "high demand" note
 ```
 
-The only differences between paths 1 and 2: which key is used, and whether the banner appears.
+The only differences between paths 1 and 2: which key is used, and whether the note appears.
 
 ---
 
 ## Why two separate API keys?
 
-Groq's free tier has rate limits per key. By using two keys from two separate accounts, you effectively double your rate limit budget. This is the same reason Gemini routes to a different model — it's a different quota pool.
+A second key keeps the app answering when the first one is revoked, overloaded or returning errors. Groq applies [rate limits per organization](https://console.groq.com/docs/rate-limits), so two keys from the same organization share one limit. The fallback only helps with a rate limit if it draws on a different quota.
 
 **Important:** Both keys should be on the same or equivalent models so the quality of the response doesn't degrade. If you use a smaller/faster model on Key 2, tell users: "Answered by our faster model during high demand."
 
@@ -77,29 +77,14 @@ Groq's free tier has rate limits per key. By using two keys from two separate ac
 
 ## What this system does NOT handle
 
-- **Key 2 is also overloaded** — no third-tier fallback (but easy to add, see README)
+- **Key 2 is also overloaded** — there is no third key, so the server answers with `503`
 - **Key rotation** — keys don't cycle back and forth; Key 1 is always primary
-- **Error-based fallback** — if Key 1 returns a 429 error, this system doesn't automatically retry on Key 2 (you'd add a try/catch for that)
-- **Real-time user counting** — the demo uses simulated ghost users; real deployments need a proper counter
+- **Several server processes** — sessions are counted in memory, so each process has its own count
 
 ---
 
-## Adding error-based fallback
+## Fallback on errors
 
-If Key 1 fails (rate limit, outage), you can catch and retry on Key 2:
+If Key 1 returns a `429` or a `5xx` error, the same message is sent again with Key 2, whatever the traffic. Other errors, such as a rejected key (`401`), are returned as they are. If Key 2 fails as well, the server answers with `503`.
 
-```javascript
-async function callWithFallback(message, key1, key2) {
-  try {
-    return await callGroq(key1, message);
-  } catch (err) {
-    if (err.status === 429 || err.status >= 500) {
-      console.warn('Key 1 failed, falling back to Key 2:', err.message);
-      return await callGroq(key2, message);
-    }
-    throw err; // Re-throw non-retryable errors
-  }
-}
-```
-
-Combined with load-based routing, this gives you both proactive and reactive fallback.
+This happens in `routeMessage` in [`static/router.js`](../static/router.js), which the server, the web page and the tests all use.

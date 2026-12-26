@@ -120,10 +120,10 @@ When you run any simulation, look for:
 
 | What to check | Expected behaviour |
 |---|---|
-| At 9 users (below threshold of 10) | All requests → API 1, no banner |
-| At exactly 10 users | Switches to API 2, banner appears |
-| At 15 users | Still API 2, banner still shown |
-| Back to 9 users | Switches back to API 1, no banner |
+| At 9 users (below threshold of 10) | All requests → API 1 |
+| At exactly 10 users | Switches to API 2, with a "high demand" note |
+| At 15 users | Still API 2 |
+| Back to 9 users | Switches back to API 1 |
 
 The switch should be instantaneous — there's no hysteresis (delay before switching back). If you want a "cooldown" before switching back to API 1, add a timer.
 

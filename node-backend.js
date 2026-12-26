@@ -1,149 +1,78 @@
 import express from 'express';
-import fetch from 'node-fetch';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import 'dotenv/config';
+import {
+  DEFAULT_THRESHOLD,
+  callGroq,
+  createSessionTracker,
+  pickRoute,
+  routeMessage,
+} from './static/router.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.use(express.json());
-
-// Serve the frontend
-app.use(express.static(__dirname));
+app.use(express.static(join(__dirname, 'static')));
 
 // Config
 const KEY_1 = process.env.GROQ_KEY_1;
 const KEY_2 = process.env.GROQ_KEY_2;
-const THRESHOLD = parseInt(process.env.THRESHOLD || '10', 10);
-const MODEL = 'llama-3.1-8b-instant';
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const THRESHOLD = parseInt(process.env.THRESHOLD, 10) || DEFAULT_THRESHOLD;
+const PORT = process.env.PORT || 3000;
 
-// Real Concurrency Tracking
-const activeSessions = new Map();
-const SESSION_TTL_MS = 30_000;
-
-function registerSession(sessionId) {
-  activeSessions.set(sessionId, Date.now() + SESSION_TTL_MS);
-}
-
-function evictExpired() {
-  const now = Date.now();
-  for (const [sessionId, expiry] of activeSessions) {
-    if (now > expiry) activeSessions.delete(sessionId);
-  }
-}
-
-function getActiveCount() {
-  evictExpired();
-  return activeSessions.size;
-}
-
-// Routing Logic
-function selectKey(activeUsers) {
-  return activeUsers >= THRESHOLD ? KEY_2 : KEY_1;
-}
-
-// Groq API Call
-async function callGroq(apiKey, message) {
-  const res = await fetch(GROQ_URL, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: MODEL,
-      messages: [{ role: 'user', content: message }],
-      max_tokens: 500,
-    }),
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw Object.assign(new Error(err?.error?.message || 'Groq API error'), { status: res.status });
-  }
-
-  const data = await res.json();
-  return data.choices[0].message.content;
-}
+const sessions = createSessionTracker();
 
 // Routes
 app.post('/api/chat', async (req, res) => {
-  const { message } = req.body;
-  const sessionId = req.headers['x-session-id'] || `anon-${Date.now()}`;
-  const ghostUsers = parseInt(req.headers['x-ghost-users'] || '0', 10);
-
+  const { message, key1, key2, threshold } = req.body ?? {};
   if (!message) return res.status(400).json({ error: 'message is required' });
 
-  // Use env keys OR keys passed from the UI via body (for local-only usage without .env)
-  const key1 = KEY_1 || req.body.key1;
-  const key2 = KEY_2 || req.body.key2;
-
-  if (!key1 || !key2) {
+  // Keys from .env win over keys sent by the page
+  const keys = { primary: KEY_1 || key1, fallback: KEY_2 || key2 };
+  if (!keys.primary || !keys.fallback) {
     return res.status(400).json({ error: 'API keys not configured. Set GROQ_KEY_1 and GROQ_KEY_2 in .env or pass them in the request.' });
   }
 
-  // Allow the UI to override threshold per-request (frontend slider)
-  const effectiveThreshold = req.body.threshold ? parseInt(req.body.threshold, 10) : THRESHOLD;
+  const sessionId = req.headers['x-session-id'] || `anon-${Date.now()}`;
+  const ghostUsers = Math.max(0, parseInt(req.headers['x-ghost-users'], 10) || 0);
+  const failPrimary = req.headers['x-fail-primary'] === '1';
 
-  registerSession(sessionId);
-  // Combine real sessions with ghost users for routing decision
-  const realUsers = getActiveCount();
-  const activeUsers = realUsers + ghostUsers;
-
-  const chosenKey = activeUsers >= effectiveThreshold ? key2 : key1;
-  const isFallback = chosenKey === key2;
-
-  console.log(`[${new Date().toISOString()}] session=${sessionId} real=${realUsers} ghost=${ghostUsers} total=${activeUsers} api=${isFallback ? 2 : 1}`);
+  sessions.register(sessionId);
+  const realUsers = sessions.count();
 
   try {
-    const reply = await callGroq(chosenKey, message);
-    res.json({
-      reply,
-      usedFallback: isFallback,
-      activeUsers,
-      threshold: effectiveThreshold,
-      notice: isFallback
-        ? 'High demand — answered by our secondary model. No extra charge.'
-        : null,
+    const result = await routeMessage({
+      activeUsers: realUsers + ghostUsers,
+      threshold: parseInt(threshold, 10) || THRESHOLD,
+      call: async (route) => {
+        if (route === 'primary' && failPrimary) {
+          throw Object.assign(new Error('Simulated rate limit'), { status: 429 });
+        }
+        return callGroq(keys[route], message);
+      },
     });
+    console.log(`[${new Date().toISOString()}] session=${sessionId} real=${realUsers} ghost=${ghostUsers} key=${result.usedFallback ? 2 : 1} reason=${result.reason ?? 'normal'}`);
+    res.json(result);
   } catch (err) {
-    // Emergency fallback: if primary hits rate limit or server error, try key2
-    if (!isFallback && (err.status === 429 || err.status >= 500)) {
-      console.warn('Primary key failed, emergency fallback to Key 2');
-      try {
-        const reply = await callGroq(key2, message);
-        return res.json({
-          reply,
-          usedFallback: true,
-          activeUsers,
-          threshold: effectiveThreshold,
-          notice: 'Primary API unavailable — answered by fallback. No extra charge.',
-        });
-      } catch (fallbackErr) {
-        return res.status(503).json({ error: 'Both APIs unavailable. Please try again.' });
-      }
-    }
     res.status(err.status || 500).json({ error: err.message });
   }
 });
 
-// Status endpoint
 app.get('/api/status', (_req, res) => {
-  const active = getActiveCount();
+  const activeUsers = sessions.count();
+  const isFallbackMode = pickRoute(activeUsers, THRESHOLD) === 'fallback';
   res.json({
-    activeUsers: active,
+    activeUsers,
     threshold: THRESHOLD,
-    currentApi: active >= THRESHOLD ? 2 : 1,
-    isFallbackMode: active >= THRESHOLD,
+    currentApi: isFallbackMode ? 2 : 1,
+    isFallbackMode,
+    keysConfigured: Boolean(KEY_1 && KEY_2),
   });
 });
 
-// Start
-const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log(`Load balancer running on http://localhost:${PORT}`);
-  console.log(`Threshold: ${THRESHOLD} active users`);
-  console.log(`Keys loaded: Key1=${!!KEY_1}, Key2=${!!KEY_2}`);
-  console.log(`Frontend: http://localhost:${PORT}/index.html`);
+  console.log(`AI Failover running on http://localhost:${PORT}`);
+  console.log(`Switches to the fallback key at ${THRESHOLD} active users`);
+  console.log(`Keys loaded from .env: primary=${Boolean(KEY_1)}, fallback=${Boolean(KEY_2)}`);
 });
