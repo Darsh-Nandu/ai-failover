@@ -57,6 +57,64 @@ flowchart LR
 The rules are in [`static/router.js`](static/router.js), which the server, the page and the tests all use.
 [docs/architecture.md](docs/architecture.md) explains the choices behind them.
 
+### Normal traffic
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Server
+    participant P as Groq (primary key)
+    participant F as Groq (fallback key)
+
+    C->>S: POST /api/chat
+    S->>S: Register session for 30 seconds
+    S->>S: Count active users: 3 (limit 10)
+    S->>P: Send message
+    P-->>S: Reply
+    S-->>C: 200 + reply (reason: null)
+```
+
+### High traffic
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Server
+    participant P as Groq (primary key)
+    participant F as Groq (fallback key)
+
+    C->>S: POST /api/chat
+    S->>S: Register session for 30 seconds
+    S->>S: Count active users: 12 (limit 10)
+    Note over S,F: Limit reached, primary key is skipped
+    S->>F: Send message
+    F-->>S: Reply
+    S-->>C: 200 + reply (reason: load)
+```
+
+### Primary key fails
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Server
+    participant P as Groq (primary key)
+    participant F as Groq (fallback key)
+
+    C->>S: POST /api/chat
+    S->>S: Count active users: 3 (limit 10)
+    S->>P: Send message
+    P-->>S: 429 or 5xx
+    S->>F: Send the same message
+    alt Fallback key works
+        F-->>S: Reply
+        S-->>C: 200 + reply (reason: error)
+    else Fallback key fails too
+        F-->>S: Error
+        S-->>C: 503 Both keys failed
+    end
+```
+
 ## Run it locally
 
 You need [Node.js](https://nodejs.org) 18 or newer.
@@ -84,13 +142,27 @@ cp env.example .env
 
 ### Where your keys go
 
-| How you run it | Path of a key |
-|---|---|
-| Live demo | From the page straight to Groq |
-| Local, typed on the page | To your local server with each message, then to Groq |
-| Local, in `.env` | Stays on the server, which sends it to Groq |
+```mermaid
+sequenceDiagram
+    participant B as Page
+    participant S as Your local server
+    participant G as Groq
 
-Keys typed on the page are not saved, so they are gone when you reload it.
+    Note over B,G: Live demo
+    B->>G: Message + the chosen key
+
+    Note over B,G: Run locally, keys typed on the page
+    B->>S: Message + both keys
+    S->>G: Message + the chosen key
+
+    Note over B,G: Run locally, keys in .env
+    B->>S: Message only
+    S->>G: Message + the chosen key from .env
+```
+
+The live demo has no server, so the page calls Groq itself. When you run the project locally, your server
+makes the call, and keys in `.env` never reach the page. Keys typed on the page are not saved, so they are
+gone when you reload it.
 
 ## API
 
