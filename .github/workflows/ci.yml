@@ -57,15 +57,20 @@ jobs:
 
       - name: Check every service
         run: |
-          get() { curl -sf --retry 20 --retry-delay 2 --retry-all-errors "$1"; }
-          get localhost:3000/health | grep '"database":"postgres"'
-          get localhost:3030/api/dashboards/uid/ai-failover | grep -q '"title":"AI Failover"'
-          get localhost:16686/api/services > /dev/null
-          for i in $(seq 20); do
-            get localhost:9090/api/v1/targets | grep -q '"health":"up"' && exit 0
-            sleep 2
-          done
-          exit 1
+          # Tries for 40 seconds, since metrics and traces take a moment to arrive
+          expect() {
+            for i in $(seq 20); do
+              if curl -s "$1" | grep -q "$2"; then echo "ok $1"; return; fi
+              sleep 2
+            done
+            echo "$1 did not return $2, but:"; curl -s "$1" | head -c 1000; exit 1
+          }
+          expect localhost:3000/health '"database":"postgres"'
+          curl -s -X POST localhost:3000/v1/chat/completions
+          expect localhost:3030/api/dashboards/uid/ai-failover '"title":"AI Failover"'
+          expect localhost:9090/api/v1/targets '"health":"up"'
+          expect 'localhost:9090/api/v1/query?query=gateway_target_up' '"provider":"ollama"'
+          expect localhost:16686/api/v3/services ai-failover
 
       - name: Show the logs
         if: failure()
