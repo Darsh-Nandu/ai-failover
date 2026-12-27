@@ -1,90 +1,85 @@
-# Architecture: How the fallback router works
+# Architecture
 
-## The core idea
+The gateway is one process in front of a PostgreSQL database. This page explains the choices that are not
+obvious from the code.
 
-Most API load balancers are complex — they track latency, error rates, and retry budgets. This one is intentionally simple: **it's a threshold check on one number**.
+## The life of a request
 
-```
-if (activeUsers >= threshold) {
-  useKey2();
-} else {
-  useKey1();
-}
-```
+1. **Key.** The SHA-256 hash of the key is looked up, which gives the team.
+2. **Estimate.** The input is counted as one token per four characters, or one per character for scripts other than Latin. The output is `max_tokens`, or
+   `default_max_tokens` if the request has none. The cost is worked out for each target, and the highest one
+   counts.
+3. **Admission.** In one transaction, the team's row is locked, rate limits and budget are checked, and the
+   estimated cost is stored as a reservation.
+4. **Providers.** Targets are tried in order until one answers.
+5. **Settlement.** The reservation is replaced by the real cost, and the request is written to the log.
 
-That's it. The simplicity is the point. You don't need distributed systems infrastructure to implement Gemini-style graceful degradation.
+Steps 3 and 5 are separate transactions, so no database connection is held while a model is writing.
 
----
+## Why costs are reserved first
 
-## What counts as an "active user"?
+The real cost is only known after the reply. If the gateway only looked at what was already spent, twenty
+parallel requests could all see the last dollar and spend it twenty times. Because each request reserves its
+highest possible cost while it holds the lock, the next one already sees less budget.
 
-The server counts sessions that sent a message in the last 30 seconds, and the demo adds the simulated users you set. Other ways to count:
+This makes the limit strict: a request is refused if the estimate *might* not fit. Set `max_tokens` in your app to get
+closer to the limit. Reservations expire after ten minutes, so a crashed gateway does not block money for
+ever.
 
-| Method | Best for | Accuracy |
-|---|---|---|
-| Concurrent HTTP connections | Backend server | High |
-| Active sessions with a heartbeat | Web app | Medium |
-| Requests in last 60 seconds | Stateless API | Medium |
-| Redis counter with TTL | Multi-instance | High |
+## Why 402 and not 429
 
-The threshold number should match whichever unit you pick. If you count "requests in the last minute", a threshold of 10 means "more than 10 requests per minute triggers fallback."
+OpenAI clients retry a `429` on their own. That is right for a rate limit, but a used up budget does not come
+back in a few seconds. `402` is not retried, so the app gets the error at once.
 
----
+## Rate limits
 
-## Request lifecycle
+A counter that starts again every minute would allow a double burst: one at the end of a minute, one at the
+start of the next. The gateway keeps the counts of the current and the last minute, and counts the last one
+for the share of it that is still less than 60 seconds ago.
 
-```
-1. User sends message
-        │
-2. Load balancer reads: activeUsers = 8, threshold = 10
-        │
-3. 8 < 10 → isFallback = false → use Key 1
-        │
-4. API call to Groq with Key 1
-        │
-5. Response received
-        │
-6. UI shows the response
-```
+Tokens are counted with the estimate first and corrected after the reply.
 
-vs. when traffic is high:
+## Failover
 
-```
-1. User sends message
-        │
-2. Load balancer reads: activeUsers = 12, threshold = 10
-        │
-3. 12 >= 10 → isFallback = true → use Key 2
-        │
-4. API call to Groq with Key 2
-        │
-5. Response received
-        │
-6. UI shows the response with a "high demand" note
-```
+The rule is: if another provider could give an answer, try it. A `401` from a provider is the clearest case.
+It means that the gateway's own key is wrong, and the app can do nothing about it. A `400` means that the
+request is wrong, so it goes straight back.
 
-The only differences between paths 1 and 2: which key is used, and whether the note appears.
+**Streams** count as answered only after their first chunk. Some providers accept a request with `200` and
+then report an error inside the stream, and at that point the next one can still take over. After the first
+chunk that is no longer possible, because the app would get the beginning of one reply and the end of
+another.
 
----
+**Resting** protects the app from waiting for the same timeout on every request. After three failures in a
+row, a target is skipped for 30 seconds. Then exactly one request tests it, while the others keep using the
+next target. A `429` with `Retry-After` rests the target for as long as the provider asks, up to five
+minutes. This is kept per target, not per provider, since one model can be overloaded while others work.
 
-## Why two separate API keys?
+**Concurrency.** The first version of this project switched to a second key when too many users were active.
+`max_concurrency` is that idea for any provider: when a provider has this many requests running, new ones go
+to the next target. It is useful for a local GPU that handles a few requests well and many badly.
 
-A second key keeps the app answering when the first one is revoked, overloaded or returning errors. Groq applies [rate limits per organization](https://console.groq.com/docs/rate-limits), so two keys from the same organization share one limit. The fallback only helps with a rate limit if it draws on a different quota.
+## Formats
 
-**Important:** Both keys should be on the same or equivalent models so the quality of the response doesn't degrade. If you use a smaller/faster model on Key 2, tell users: "Answered by our faster model during high demand."
+Everything inside the gateway uses the OpenAI format, because most providers already speak it. For these,
+the body is passed on as it is, including fields the gateway does not know. Only the model name is replaced,
+and usage reporting is turned on for streams.
 
----
+Anthropic gets its own adapter in [`src/providers/anthropic.ts`](../src/providers/anthropic.ts). To add a
+provider with another format, write an adapter with the same three functions: `request`, `reply` and
+`chunks`.
 
-## What this system does NOT handle
+## The same code in three places
 
-- **Key 2 is also overloaded** — there is no third key, so the server answers with `503`
-- **Key rotation** — keys don't cycle back and forth; Key 1 is always primary
-- **Several server processes** — sessions are counted in memory, so each process has its own count
+`createGateway()` in [`src/gateway.ts`](../src/gateway.ts) needs a database and a `fetch` function, and it
+returns something that turns a `Request` into a `Response`. Nothing in it depends on Node. So it runs:
 
----
+- on a server, with `pg` and the real `fetch`
+- in the tests, with PGlite and a `fetch` that plays the providers, including broken ones
+- in the live demo, with PGlite inside the browser tab
 
-## Fallback on errors
+## What is stored
 
-If Key 1 returns a `429` or a `5xx` error, the same message is sent again with Key 2, whatever the traffic. Other errors, such as a rejected key (`401`), are returned as they are. If Key 2 fails as well, the server answers with `503`.
-
-This happens in `routeMessage` in [`static/router.js`](../static/router.js), which the server, the web page and the tests all use.
+The log has the model, the providers that were tried, tokens, cost and times. It never has prompts or
+replies, so the database does not become a copy of everything your teams write. Rows are removed after
+`request_log_days`. The daily totals stay.

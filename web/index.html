@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Failover</title>
+<meta name="description" content="An LLM gateway with team budgets, rate limits and automatic provider failover.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke-width='5'%3E%3Cpath d='M1 10h30' stroke='%231d5fc4'/%3E%3Cpath d='M9 12l10 11h12' stroke='%23d9730d'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+
+<header>
+  <h1>AI Failover</h1>
+  <p>Every LLM call goes through one address. Teams get budgets and rate limits, and when a provider fails the next one answers.</p>
+  <a href="https://github.com/Darsh-Nandu/ai-failover">Source on GitHub</a>
+</header>
+
+<p class="notice" id="notice" role="status">Loading</p>
+
+<form class="login" id="login" hidden>
+  <label for="adminKey">Admin key</label>
+  <input type="password" id="adminKey" autocomplete="off" spellcheck="false" required>
+  <button type="submit">Open dashboard</button>
+  <p class="error" id="loginError" role="alert"></p>
+</form>
+
+<div id="app" hidden>
+  <section class="panel" id="panel" aria-label="Routing">
+    <div class="load">
+      <div class="pickers">
+        <label>Team <select id="team"></select></label>
+        <label>Model <select id="model"></select></label>
+      </div>
+      <p class="count"><strong id="spent">$0</strong> <span id="budget"></span></p>
+      <div class="cells" id="cells" aria-hidden="true"></div>
+      <p class="limits" id="limits"></p>
+    </div>
+
+    <div class="junction" id="junction">
+      <svg id="tracks" aria-hidden="true"></svg>
+      <span class="message-dot" id="dot" aria-hidden="true"></span>
+      <div id="stations"></div>
+    </div>
+
+    <div class="scenarios" id="scenarios" role="group" aria-label="Scenarios" hidden><span>Try it</span></div>
+  </section>
+
+  <main>
+    <section class="chat" aria-label="Playground">
+      <p class="mode" id="mode"></p>
+      <div class="messages" id="messages" role="log" tabindex="0" aria-label="Messages">
+        <p class="empty" id="empty">Send a message to see which provider answers it and what it costs.</p>
+      </div>
+      <form class="composer" id="composer">
+        <label class="sr-only" for="input">Message</label>
+        <textarea id="input" rows="1" placeholder="Type a message"></textarea>
+        <button type="submit" id="send">Send</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="logTitle">
+      <h2 id="logTitle">Requests</h2>
+      <p class="tally" id="tally"></p>
+      <div class="table-wrap log-wrap" id="logWrap" tabindex="0" role="region" aria-labelledby="logTitle">
+        <table>
+          <thead><tr><th scope="col">Time</th><th scope="col">Team</th><th scope="col">Route</th><th scope="col" class="num">Cost</th><th scope="col" class="num">Took</th></tr></thead>
+          <tbody id="log"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <section class="teams" aria-labelledby="teamsTitle">
+    <div class="heading">
+      <h2 id="teamsTitle">Teams</h2>
+      <button type="button" id="newTeam">New team</button>
+    </div>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="teamsTitle">
+      <table>
+        <thead><tr><th scope="col">Name</th><th scope="col">Budget</th><th scope="col">Limits per minute</th><th scope="col">Models</th><th scope="col">Keys</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody id="teams"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<dialog id="teamDialog" aria-labelledby="teamDialogTitle">
+  <form id="teamForm">
+    <h2 id="teamDialogTitle">New team</h2>
+    <label class="wide">Name <input name="name" required maxlength="80" autocomplete="off"></label>
+    <label>Budget in US dollars <input name="budget_usd" type="number" min="0" step="any" placeholder="No limit"></label>
+    <label>Budget starts again every <select name="budget_period"><option value="day">day</option><option value="week">week</option><option value="month">month</option></select></label>
+    <label>Requests per minute <input name="rpm" type="number" min="1" step="1" placeholder="No limit"></label>
+    <label>Tokens per minute <input name="tpm" type="number" min="1" step="1" placeholder="No limit"></label>
+    <fieldset class="wide"><legend>Models this team may use</legend><div id="modelChecks"></div></fieldset>
+    <label class="check wide"><input type="checkbox" name="disabled"> Refuse all requests from this team</label>
+    <p class="error wide" id="teamError" role="alert"></p>
+    <div class="actions wide"><button type="button" data-close>Cancel</button><button type="submit" class="strong">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="keysDialog" aria-labelledby="keysTitle">
+  <h2 id="keysTitle">Keys</h2>
+  <div class="secret" id="secret" hidden>
+    <label for="secretValue">New key. Copy it now, it is not shown again.</label>
+    <div class="row"><input id="secretValue" readonly><button type="button" id="copy">Copy</button></div>
+  </div>
+  <ul id="keyList"></ul>
+  <form id="keyForm" class="row">
+    <label class="sr-only" for="keyName">Name of the new key</label>
+    <input id="keyName" required maxlength="80" placeholder="Name, such as the app that uses it" autocomplete="off">
+    <button type="submit" class="strong">Create key</button>
+  </form>
+  <p class="error" id="keyError" role="alert"></p>
+  <div class="actions"><button type="button" data-close>Close</button></div>
+</dialog>
+
+</body>
+</html>

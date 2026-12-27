@@ -1,0 +1,72 @@
+# The gateway with its database, metrics and traces. Every port is only open on this machine.
+name: ai-failover
+
+services:
+  gateway:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ADMIN_KEY: ${ADMIN_KEY:?Set ADMIN_KEY in .env}
+      DATABASE_URL: postgres://gateway:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env, letters and digits only}@postgres:5432/gateway
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      # Reaches an Ollama on the host if it listens on more than 127.0.0.1 (OLLAMA_HOST=0.0.0.0)
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      PORT: "3000"
+      METRICS_PORT: "9464"
+      HOST: 0.0.0.0
+      METRICS_HOST: 0.0.0.0
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["./gateway.yaml:/app/gateway.yaml:ro"]
+    ports: ["127.0.0.1:${PORT:-3000}:3000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    stop_grace_period: 30s
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env, letters and digits only}
+      POSTGRES_DB: gateway
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "gateway", "-h", "127.0.0.1"]
+      interval: 3s
+      retries: 20
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus:/prometheus
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    restart: unless-stopped
+    environment:
+      # Anyone who reaches the port may look, nobody can change anything
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/gateway.json
+    volumes:
+      - ./deploy/grafana/provisioning.yml:/etc/grafana/provisioning/dashboards/gateway.yml:ro
+      - ./deploy/grafana/datasources.yml:/etc/grafana/provisioning/datasources/gateway.yml:ro
+      - ./deploy/grafana/gateway.json:/etc/grafana/dashboards/gateway.json:ro
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3030}:3000"]
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    restart: unless-stopped
+    ports: ["127.0.0.1:${JAEGER_PORT:-16686}:16686"]
+
+volumes:
+  postgres:
+  prometheus:

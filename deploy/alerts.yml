@@ -1,0 +1,21 @@
+groups:
+  - name: ai-failover
+    rules:
+      - alert: TeamBudgetAlmostUsed
+        expr: gateway_budget_used_usd / (gateway_budget_limit_usd > 0) > 0.8
+        annotations:
+          summary: "{{ $labels.team }} has used {{ $value | humanizePercentage }} of its budget for this {{ $labels.period }}"
+
+      - alert: ProviderResting
+        expr: gateway_target_up == 0
+        for: 2m
+        annotations:
+          summary: "{{ $labels.provider }} ({{ $labels.model }}) keeps failing, traffic goes to the next target"
+
+      - alert: RequestsFailing
+        expr: |
+          sum(rate(gateway_requests_total{outcome="failed"}[5m]))
+            / sum(rate(gateway_requests_total{outcome!="blocked"}[5m])) > 0.05
+        for: 5m
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of requests fail even after failover"

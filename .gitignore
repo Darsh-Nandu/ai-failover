@@ -18,3 +18,9 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Database files when no DATABASE_URL is set
+data/
+
+# Generated for GitHub Pages
+dist/

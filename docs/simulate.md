@@ -1,156 +1,99 @@
-# Simulating fake traffic
+# Testing failover and limits
 
-When building a fallback system, you need a way to test it without 10 real users. Here are several approaches, from simplest to most realistic.
+You do not have to wait for an outage to see what the gateway does. These are the ways to cause one, from
+the simplest to the most realistic.
 
----
+## In the live demo
 
-## Method 1: Manual ghost counter (what the demo uses)
+Open the [demo](https://darsh-nandu.github.io/ai-failover/) and press the buttons under the diagram, or tick
+"Make it fail" next to a provider and send your own message. The gateway is the real one, only the providers
+are simulated.
 
-The simplest approach — just set a number:
+## Break a provider
 
-```javascript
-let ghostUsers = 0;
+Add a provider that cannot work as the first target of a model in `gateway.yaml`:
 
-// In your UI or test script
-ghostUsers = 12; // pretend 12 people are online
+```yaml
+providers:
+  broken:
+    type: custom
+    base_url: http://localhost:1/v1
 
-// Your routing check
-const isFallback = ghostUsers >= threshold;
+models:
+  fast:
+    targets:
+      - { provider: broken, model: none }
+      - { provider: ollama, model: "qwen3.5:4b" }
 ```
 
-Good for: demos, development testing, UI work.
+Restart the gateway and send a request. The headers show what happened:
 
----
-
-## Method 2: setTimeout loop (simulates traffic bursts)
-
-Automatically ramp up and down to watch the system switch:
-
-```javascript
-let activeUsers = 0;
-const THRESHOLD = 10;
-
-async function simulateTrafficBurst() {
-  // Ramp up
-  for (let i = 0; i <= 15; i++) {
-    activeUsers = i;
-    console.log(`Users: ${i} → API ${i >= THRESHOLD ? 2 : 1}`);
-    await sleep(500); // 500ms between each "user joining"
-  }
-
-  // Hold
-  await sleep(3000);
-
-  // Ramp down
-  for (let i = 15; i >= 0; i--) {
-    activeUsers = i;
-    console.log(`Users: ${i} → API ${i >= THRESHOLD ? 2 : 1}`);
-    await sleep(500);
-  }
-}
-
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-simulateTrafficBurst();
+```bash
+curl -i localhost:3000/v1/chat/completions \
+  -H "Authorization: Bearer $GATEWAY_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "fast", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
-Good for: watching the live traffic bar animate, testing threshold transitions.
-
----
-
-## Method 3: Concurrent fetch flood (realistic HTTP load)
-
-Sends real concurrent requests to see how your system handles them:
-
-```javascript
-async function floodTest(concurrency = 15) {
-  const requests = Array.from({ length: concurrency }, (_, i) =>
-    fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-session-id': `ghost-${i}` },
-      body: JSON.stringify({ message: 'ping' })
-    }).then(r => r.json())
-  );
-
-  const results = await Promise.all(requests);
-  const fallbackCount = results.filter(r => r.usedFallback).length;
-  console.log(`${fallbackCount}/${concurrency} requests used fallback API`);
-}
+```
+x-gateway-provider: ollama
+x-gateway-attempts: broken:unreachable, ollama:200
 ```
 
-Good for: backend integration testing, verifying your concurrency counter works.
+After three requests, `broken` is rested, and the header says `broken:circuit_open`.
 
----
+## Hit a rate limit
 
-## Method 4: Artillery or k6 (professional load testing)
+Give a team a limit of 5 requests per minute in the dashboard, then send 8 at once:
 
-For production-level testing, use a proper load testing tool.
+```bash
+for i in $(seq 8); do
+  curl -s -o /dev/null -w "%{http_code}\n" localhost:3000/v1/chat/completions \
+    -H "Authorization: Bearer $GATEWAY_KEY" \
+    -H "Content-Type: application/json" \
+    -d '{"model": "fast", "max_tokens": 20, "messages": [{"role": "user", "content": "Hi"}]}' &
+done; wait
+```
 
-**Using k6:**
+Five answers are `200` and three are `429`.
 
-```javascript
-// save as load-test.js, run with: k6 run load-test.js
+## Move traffic when a provider is busy
+
+Set `max_concurrency: 2` on the first provider and send several requests at once, as above. Two of them stay
+there, and the others show `at_capacity` in `x-gateway-attempts`.
+
+## Load test with k6
+
+[k6](https://k6.io) shows how the gateway behaves over time. Use a cheap or local model, since these are
+real requests.
+
+```js
+// k6 run -e KEY=gw_... load-test.js
 import http from 'k6/http';
-import { sleep } from 'k6';
+import { check, sleep } from 'k6';
 
 export const options = {
   stages: [
-    { duration: '30s', target: 5 },   // Ramp to 5 users (below threshold)
-    { duration: '30s', target: 15 },  // Ramp to 15 users (above threshold)
-    { duration: '30s', target: 0 },   // Ramp back down
+    { duration: '30s', target: 5 },
+    { duration: '30s', target: 15 },
+    { duration: '30s', target: 0 },
   ],
 };
 
 export default function () {
-  const res = http.post('http://localhost:3000/api/chat', 
-    JSON.stringify({ message: 'Hello' }),
-    { headers: { 'Content-Type': 'application/json' } }
+  const res = http.post(
+    'http://localhost:3000/v1/chat/completions',
+    JSON.stringify({ model: 'fast', max_tokens: 20, messages: [{ role: 'user', content: 'Hi' }] }),
+    { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${__ENV.KEY}` } },
   );
-  console.log(`Status: ${res.status}, Fallback: ${res.json('usedFallback')}`);
+  check(res, { answered: (r) => r.status === 200, limited: (r) => r.status === 429 });
   sleep(1);
 }
 ```
 
-Install k6: `brew install k6` (macOS) or download from [k6.io](https://k6.io).
+With the Docker stack running, watch it in Grafana at [localhost:3030](http://localhost:3030).
 
----
+## In tests
 
-## Interpreting results
-
-When you run any simulation, look for:
-
-| What to check | Expected behaviour |
-|---|---|
-| At 9 users (below threshold of 10) | All requests → API 1 |
-| At exactly 10 users | Switches to API 2, with a "high demand" note |
-| At 15 users | Still API 2 |
-| Back to 9 users | Switches back to API 1 |
-
-The switch should be instantaneous — there's no hysteresis (delay before switching back). If you want a "cooldown" before switching back to API 1, add a timer.
-
----
-
-## Adding cooldown (optional)
-
-Prevent thrashing when users hover right at the threshold:
-
-```javascript
-let isFallbackMode = false;
-let lastSwitchTime = 0;
-const COOLDOWN_MS = 30_000; // 30 seconds before switching back
-
-function getRoutingDecision(activeUsers, threshold) {
-  const now = Date.now();
-  const overThreshold = activeUsers >= threshold;
-  const cooldownOver = (now - lastSwitchTime) > COOLDOWN_MS;
-
-  if (overThreshold && !isFallbackMode) {
-    isFallbackMode = true;
-    lastSwitchTime = now;
-  } else if (!overThreshold && isFallbackMode && cooldownOver) {
-    isFallbackMode = false;
-    lastSwitchTime = now;
-  }
-
-  return isFallbackMode;
-}
-```
+[`test/helpers.ts`](../test/helpers.ts) starts a gateway with providers that you write as functions, so a
+test can return any error, stay silent, or cut a stream in the middle.

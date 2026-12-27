@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -15,18 +15,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    name: Run Tests Before Deploy
+  deploy:
+    name: Test, Build and Deploy the Demo
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: 24
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -34,17 +38,8 @@ jobs:
       - name: Run tests
         run: npm test
 
-  deploy:
-    name: Deploy Static Demo
-    runs-on: ubuntu-latest
-    needs: test
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Build the demo
+        run: npm run build:demo
 
       - name: Setup Pages
         uses: actions/configure-pages@v4
@@ -52,8 +47,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          # Deploy only the static folder (browser-direct Groq version)
-          path: static
+          path: dist
 
       - name: Deploy to GitHub Pages
         id: deployment

@@ -2,27 +2,71 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
-    branches: [main, master]
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   test:
     name: Run Tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: 24
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Run tests
+      - name: Run tests with the built-in database
         run: npm test
+
+      - name: Run the gateway tests with a PostgreSQL server
+        run: node --test test/gateway.test.ts
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+
+  stack:
+    name: Start the Docker Stack
+    runs-on: ubuntu-latest
+    env:
+      ADMIN_KEY: ci-admin-key
+      POSTGRES_PASSWORD: ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Start
+        run: docker compose up --build --wait --wait-timeout 120
+
+      - name: Check every service
+        run: |
+          get() { curl -sf --retry 20 --retry-delay 2 --retry-all-errors "$1"; }
+          get localhost:3000/health | grep '"database":"postgres"'
+          get localhost:3030/api/dashboards/uid/ai-failover | grep -q '"title":"AI Failover"'
+          get localhost:16686/api/services > /dev/null
+          for i in $(seq 20); do
+            get localhost:9090/api/v1/targets | grep -q '"health":"up"' && exit 0
+            sleep 2
+          done
+          exit 1
+
+      - name: Show the logs
+        if: failure()
+        run: docker compose logs

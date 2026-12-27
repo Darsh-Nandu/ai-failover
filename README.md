@@ -2,259 +2,371 @@
 
 [![CI](https://github.com/Darsh-Nandu/ai-failover/actions/workflows/ci.yml/badge.svg)](https://github.com/Darsh-Nandu/ai-failover/actions/workflows/ci.yml)
 
-A small Node.js router that sends each message to a primary API key, and switches to a fallback key
-when traffic is high or the primary key fails.
+A gateway that every LLM call runs through. Each team gets a budget and rate limits, and when a provider
+is down, too slow or rate limited, the next one answers.
 
-**[Try it in your browser](https://darsh-nandu.github.io/ai-failover/)**. It works without API keys,
-using simulated replies.
+**[Try it in your browser](https://darsh-nandu.github.io/ai-failover/)**. The demo runs the real gateway and
+a real PostgreSQL inside the tab, with simulated providers, so it needs no keys.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/ui-dark.png">
-  <img alt="The web page: 13 active users are over the limit of 10, so the line switches from the primary key to the fallback key. Below it are the chat and a list of requests with the key that answered each one." src="docs/ui-light.png">
+  <img alt="The dashboard: a team's budget on the left, and a line that switches from Anthropic to Gemini on the right. Below it are a playground, the latest requests with the providers they tried, and the list of teams." src="docs/ui-light.png">
 </picture>
 
 ## Features
 
-- **Switches on traffic.** Counts active users and moves to the fallback key when they reach your limit.
-- **Switches on errors.** If the primary key is rate limited or the provider has a server error, the same
-  message is sent again with the fallback key.
-- **Shows its decisions.** Every reply says which key answered and why.
-- **Easy to test.** Simulate users or make the primary key fail, on the page or through the API.
-- **Small.** One Express server and a page in plain HTML, CSS and JavaScript, with no build step.
-
-## Try the demo
-
-Open the [live demo](https://darsh-nandu.github.io/ai-failover/) and press one of the three buttons:
-
-| Button | What it sets up | Result |
-|---|---|---|
-| Normal traffic | 3 simulated users, limit of 10 | The primary key answers |
-| High traffic | 12 simulated users, limit of 10 | The fallback key answers |
-| Primary key fails | 3 simulated users, primary returns `429` | The fallback key answers on the second try |
-
-You can also move the sliders and type your own message.
+- **One API for every provider.** Apps use the OpenAI format. OpenAI, Anthropic, Gemini, Groq, Mistral,
+  OpenRouter, Ollama and any server that speaks the OpenAI API work behind it.
+- **Automatic failover.** Rate limits, server errors, timeouts and lost connections send the request to the
+  next provider. One that keeps failing is rested, then tested with a single request.
+- **Budgets per team.** A limit in dollars per day, week or month. The cost is reserved before the call, so
+  parallel requests cannot spend the same dollar twice.
+- **Rate limits per team.** Requests and tokens per minute.
+- **Keys stay in one place.** Apps get gateway keys, which you can revoke. Provider keys never leave the
+  gateway.
+- **Visible.** Prometheus metrics, OpenTelemetry traces, a Grafana dashboard, and a log of every request
+  with its cost and the providers it tried. Prompts and replies are never stored.
+- **Easy to start.** One command, no build step, and a built-in database until you connect your own.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  M[Message] --> C{"Active users at the limit?"}
-  C -- No --> P[Primary key]
-  C -- Yes --> F[Fallback key]
-  P -- "429 or 5xx" --> F
-  P --> R[Reply]
-  F --> R
+  A[Your apps] -- "gateway key" --> K{"Key valid?"}
+  K -- No --> E1[401]
+  K -- Yes --> L{"Within rate limits?"}
+  L -- No --> E2[429]
+  L -- Yes --> B{"Budget left?"}
+  B -- No --> E3[402]
+  B -- Yes --> P1[First provider]
+  P1 -- fails --> P2[Second provider]
+  P2 -- fails --> P3[Ollama]
+  P1 --> R["Reply, cost is billed"]
+  P2 --> R
+  P3 --> R
 ```
 
-1. **Count.** Each message carries a session ID. A session counts as active for 30 seconds after its last
-   message.
-2. **Choose.** Below the threshold the primary key is used. At the threshold or above, the fallback key
-   is used.
-3. **Retry.** If the primary key returns `429` or `5xx`, the message is sent once more with the fallback
-   key. Other errors, such as `401` for a wrong key, are returned as they are.
-4. **Give up.** If both keys fail, the server answers with `503`.
+Apps ask for a model name that you define, such as `fast`. The gateway tries the providers listed for it
+from top to bottom. [docs/architecture.md](docs/architecture.md) explains the choices behind this.
 
-The rules are in [`static/router.js`](static/router.js), which the server, the page and the tests all use.
-[docs/architecture.md](docs/architecture.md) explains the choices behind them.
-
-### Normal traffic
+### A provider fails
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant S as Server
-    participant P as Groq (primary key)
-    participant F as Groq (fallback key)
+    participant A as App
+    participant G as Gateway
+    participant D as PostgreSQL
+    participant P as Anthropic
+    participant F as Gemini
 
-    C->>S: POST /api/chat
-    S->>S: Register session for 30 seconds
-    S->>S: Count active users: 3 (limit 10)
-    S->>P: Send message
-    P-->>S: Reply
-    S-->>C: 200 + reply (reason: null)
+    A->>G: POST /v1/chat/completions (model: smart)
+    G->>D: Check limits, reserve the highest possible cost
+    G->>P: Request, translated for Anthropic
+    P-->>G: 529 overloaded
+    G->>F: Same request
+    F-->>G: Reply
+    G->>D: Replace the reservation with the real cost
+    G-->>A: 200 + reply (x-gateway-provider: gemini)
 ```
 
-### High traffic
+### The budget is used up
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant S as Server
-    participant P as Groq (primary key)
-    participant F as Groq (fallback key)
+    participant A as App
+    participant G as Gateway
+    participant D as PostgreSQL
+    participant P as Provider
 
-    C->>S: POST /api/chat
-    S->>S: Register session for 30 seconds
-    S->>S: Count active users: 12 (limit 10)
-    Note over S,F: Limit reached, primary key is skipped
-    S->>F: Send message
-    F-->>S: Reply
-    S-->>C: 200 + reply (reason: load)
+    A->>G: POST /v1/chat/completions
+    G->>D: Lock the team, add up spent + reserved
+    D-->>G: $49.99 of $50, request may cost $0.02
+    G-->>A: 402 budget_exceeded
+    Note over G,P: No provider is called
 ```
 
-### Primary key fails
+### A provider keeps failing
 
 ```mermaid
-sequenceDiagram
-    participant C as Client
-    participant S as Server
-    participant P as Groq (primary key)
-    participant F as Groq (fallback key)
-
-    C->>S: POST /api/chat
-    S->>S: Count active users: 3 (limit 10)
-    S->>P: Send message
-    P-->>S: 429 or 5xx
-    S->>F: Send the same message
-    alt Fallback key works
-        F-->>S: Reply
-        S-->>C: 200 + reply (reason: error)
-    else Fallback key fails too
-        F-->>S: Error
-        S-->>C: 503 Both keys failed
-    end
+stateDiagram-v2
+    Ready --> Resting: 3 failures in a row, or 429 with Retry-After
+    Resting --> Testing: Rest is over
+    Testing --> Ready: One request works
+    Testing --> Resting: It fails
 ```
 
-## Run it locally
+### What happens on each error
 
-You need [Node.js](https://nodejs.org) 18 or newer.
+| The provider | The gateway |
+|---|---|
+| Answers `429`, `408` or `5xx` | Tries the next provider |
+| Cannot be reached, or is slower than `timeout_ms` | Tries the next provider |
+| Answers `401`, `403` or `404` | Tries the next provider, since the gateway's own key or model name is wrong |
+| Answers another `4xx`, such as `400` | Returns the error, since every provider would refuse the request |
+| Breaks off a streamed reply in the middle | Ends the stream with an error, since part of the reply was already sent |
+
+## Run it
+
+You need [Node.js](https://nodejs.org) 22.18 or newer.
 
 ```bash
 git clone https://github.com/Darsh-Nandu/ai-failover.git
 cd ai-failover
 npm install
+cp env.example .env
 npm start
 ```
 
-Open [localhost:3000](http://localhost:3000). Replies are simulated until you add two
-[Groq API keys](https://console.groq.com/keys), either on the page or in a `.env` file:
+Put at least one provider key in `.env`, or start [Ollama](https://ollama.com) and use no key at all. Set
+`ADMIN_KEY` too. If you leave it empty, the server makes one up and prints it.
+
+1. Open [localhost:3000](http://localhost:3000) and enter the admin key.
+2. Create a team, then a key for it.
+3. Point any OpenAI client at the gateway:
+
+```js
+import OpenAI from 'openai';
+
+const ai = new OpenAI({ baseURL: 'http://localhost:3000/v1', apiKey: 'gw_...' });
+
+const reply = await ai.chat.completions.create({
+  model: 'fast',
+  messages: [{ role: 'user', content: 'Hello' }],
+});
+```
+
+### With Docker
+
+This starts the gateway with PostgreSQL, Prometheus, Grafana and Jaeger. Set `ADMIN_KEY` and
+`POSTGRES_PASSWORD` in `.env` first.
 
 ```bash
-cp env.example .env
+docker compose up --build
 ```
 
-| Variable | Default | Description |
+| Address | What it shows |
+|---|---|
+| [localhost:3000](http://localhost:3000) | Dashboard and API |
+| [localhost:3030](http://localhost:3030) | Grafana, with the dashboard already set up |
+| [localhost:9090](http://localhost:9090) | Prometheus and its alerts |
+| [localhost:16686](http://localhost:16686) | Traces in Jaeger |
+
+The ports are only open on your own machine. To let others in, put a reverse proxy with HTTPS in front of
+port 3000. For Ollama on the host, start it with `OLLAMA_HOST=0.0.0.0`, so the container can reach it.
+
+## Providers and models
+
+[`gateway.yaml`](gateway.yaml) lists the providers, and which of them serve each model:
+
+```yaml
+providers:
+  anthropic:
+    type: anthropic
+    api_key: ${ANTHROPIC_API_KEY}
+  office:
+    type: custom
+    base_url: http://gpu-server:8000/v1
+    max_concurrency: 10
+
+models:
+  smart:
+    targets:
+      - { provider: anthropic, model: claude-opus-5-6, input_price: 4, output_price: 20 }
+      - { provider: office, model: my-model }
+```
+
+`${NAME}` is read from the environment, so keys never end up in this file. A provider whose key is not set is
+turned off. Prices are in dollars per million tokens, and a target without a price is free. Budgets rely on
+these prices, so update them when a provider does.
+
+| Type | For | Address |
 |---|---|---|
-| `GROQ_KEY_1` | | Primary key |
-| `GROQ_KEY_2` | | Fallback key |
-| `THRESHOLD` | `10` | Active users needed to switch to the fallback |
-| `PORT` | `3000` | Server port |
+| `openai`, `gemini`, `groq`, `mistral`, `openrouter` | These providers | Built in |
+| `anthropic` | Claude, translated to the Messages API and back | Built in |
+| `ollama` | Local models | `http://localhost:11434` |
+| `custom` | vLLM, LM Studio, or anything else that speaks the OpenAI API | `base_url` is required |
 
-### Where your keys go
+| Provider setting | Default | Description |
+|---|---|---|
+| `base_url` | By type | Address of the API |
+| `api_key` | | Sent as the provider expects it |
+| `headers` | | Extra headers for each request |
+| `timeout_ms` | `60000` | Time for a full reply, or for the first piece of a streamed one |
+| `idle_timeout_ms` | `30000` | Longest silence in the middle of a streamed reply |
+| `max_concurrency` | No limit | More requests than this at once go to the next target |
 
-```mermaid
-sequenceDiagram
-    participant B as Page
-    participant S as Your local server
-    participant G as Groq
+`settings` holds the rules for resting a provider, the reply length to assume, and how long the request log
+is kept. Restart the gateway after a change.
 
-    Note over B,G: Live demo
-    B->>G: Message + the chosen key
+### What Claude does differently
 
-    Note over B,G: Run locally, keys typed on the page
-    B->>S: Message + both keys
-    S->>G: Message + the chosen key
-
-    Note over B,G: Run locally, keys in .env
-    B->>S: Message only
-    S->>G: Message + the chosen key from .env
-```
-
-The live demo has no server, so the page calls Groq itself. When you run the project locally, your server
-makes the call, and keys in `.env` never reach the page. Keys typed on the page are not saved, so they are
-gone when you reload it.
+Text, images, tools, streaming and JSON schemas are translated. `temperature` and `top_p` are dropped,
+because the Anthropic API no longer accepts them. Requests that Claude has no equivalent for, such as `n: 2`, a
+forced tool call or JSON output without a schema, go to the next target.
 
 ## API
 
-### `POST /api/chat`
+### For apps
+
+Send the gateway key as `Authorization: Bearer gw_...`.
+
+| Endpoint | Description |
+|---|---|
+| `POST /v1/chat/completions` | Chat, with or without `stream` |
+| `POST /v1/embeddings` | Embeddings |
+| `GET /v1/models` | Models this team may use |
+| `GET /health` | `200` when the database answers |
+
+Replies have the format of the OpenAI API, plus these headers:
+
+| Header | Example |
+|---|---|
+| `x-gateway-provider` | `gemini` |
+| `x-gateway-model` | `gemini-3.8-flash` |
+| `x-gateway-attempts` | `anthropic:529, gemini:200` |
+| `x-request-id` | ID in the request log |
+| `x-ratelimit-remaining-requests` | `19` |
+
+| Status | Code | Meaning |
+|---|---|---|
+| `401` | `invalid_api_key` | The key is wrong or revoked |
+| `402` | `budget_exceeded` | The request does not fit the budget. Clients do not retry this |
+| `403` | `team_disabled` | The team is turned off |
+| `404` | `model_not_found` | No such model, or not for this team |
+| `429` | `requests_per_minute`, `tokens_per_minute` | Wait for `retry-after` seconds |
+| `503` | `all_providers_failed` | Every provider failed. `attempts` lists why |
+
+### For admins
+
+The dashboard uses this API. Send `Authorization: Bearer <ADMIN_KEY>`.
+
+| Endpoint | Description |
+|---|---|
+| `GET /admin/teams` | Teams with what they spent |
+| `POST /admin/teams`, `PATCH /admin/teams/:id` | Create or change a team |
+| `GET /admin/teams/:id/keys`, `POST /admin/teams/:id/keys` | List or create keys. A new key is shown once |
+| `DELETE /admin/keys/:id` | Revoke a key |
+| `GET /admin/requests?team=&before=&limit=` | Request log |
+| `GET /admin/usage?days=30` | Requests, tokens and cost per day, team, model and provider |
+| `GET /admin/models` | Models, their targets and whether each one works |
 
 ```bash
-curl localhost:3000/api/chat \
+curl localhost:3000/admin/teams \
+  -H "Authorization: Bearer $ADMIN_KEY" \
   -H "Content-Type: application/json" \
-  -H "x-session-id: user-1" \
-  -d '{"message": "Hello"}'
+  -d '{"name": "Search", "budget_usd": 50, "budget_period": "month", "rpm": 60, "tpm": 100000}'
 ```
 
-```json
-{
-  "reply": "Hello! How can I help you?",
-  "usedFallback": false,
-  "reason": null,
-  "activeUsers": 1,
-  "threshold": 10,
-  "notice": null
-}
+## Database
+
+```mermaid
+erDiagram
+    teams ||--o{ api_keys : has
+    teams ||--o{ requests : makes
+    teams ||--o{ usage_days : "adds up to"
+    teams ||--o{ reservations : holds
+    teams ||--o{ rate_windows : "is counted in"
+    teams {
+        text name
+        bigint budget_nano
+        text budget_period
+        int rpm
+        int tpm
+    }
+    api_keys {
+        text prefix
+        text hash
+        timestamptz revoked_at
+    }
+    requests {
+        text model
+        text provider
+        text outcome
+        jsonb attempts
+        bigint cost_nano
+    }
+    usage_days {
+        date day
+        bigint cost_nano
+    }
+    reservations {
+        bigint cost_nano
+        timestamptz expires_at
+    }
+    rate_windows {
+        bigint minute
+        int requests
+        bigint tokens
+    }
 ```
 
-| Body field | Description |
+Set `DATABASE_URL` to use a PostgreSQL server. Several gateways can share it, and budgets and rate limits
+then hold across all of them. Without it, [PGlite](https://pglite.dev), which is PostgreSQL compiled to
+WebAssembly, runs inside the gateway and keeps its files in `data/`. Tables are created on the first start.
+
+Gateway keys are stored as SHA-256 hashes, and money as whole nano-dollars, so nothing is lost to rounding.
+
+## Metrics and traces
+
+Prometheus metrics are on port 9464 at `/metrics`. They have a port of their own because they show what each
+team spends.
+
+| Metric | Labels |
 |---|---|
-| `message` | The text to send. Required |
-| `threshold` | Overrides `THRESHOLD` for this message |
-| `key1`, `key2` | Primary and fallback key, needed when they are not in `.env` |
+| `gateway_requests_total` | `team`, `model`, `outcome`, `reason` |
+| `gateway_request_duration_seconds` | `team`, `model`, `provider`, `outcome` |
+| `gateway_time_to_first_token_seconds` | `team`, `model`, `provider` |
+| `gateway_provider_attempts_total` | `provider`, `model`, `result` |
+| `gateway_failovers_total` | `from`, `to`, `reason` |
+| `gateway_tokens_total` | `team`, `model`, `provider`, `direction` |
+| `gateway_cost_usd_total` | `team`, `model`, `provider` |
+| `gateway_budget_used_usd`, `gateway_budget_limit_usd` | `team`, `period` |
+| `gateway_target_up` | `provider`, `model` |
 
-| Header | Description |
-|---|---|
-| `x-session-id` | Identifies the user. Without it, each message counts as a new user |
-| `x-ghost-users` | Adds this many simulated users to the count |
-| `x-fail-primary` | Set to `1` to make the primary key fail with `429` |
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to send traces to any OpenTelemetry collector. Each request is a span, with
+one span inside it for every provider that was tried. If your app sends a `traceparent` header, they become
+part of its trace. Provider spans follow the
+[GenAI conventions](https://github.com/open-telemetry/semantic-conventions-genai).
 
-In the response, `reason` is `load` when traffic caused the switch, `error` when the primary key failed, and
-`null` when the primary key answered. `notice` is a sentence you can show to the user.
+[`deploy/alerts.yml`](deploy/alerts.yml) has alerts for a budget that is 80% used, a provider that stays down,
+and requests that fail even after failover.
 
-| Status | Meaning |
-|---|---|
-| `400` | The message or the keys are missing |
-| `500` | Groq could not be reached |
-| `503` | Both keys failed |
-| Other | The error from Groq, such as `401` for a wrong key |
+## Environment
 
-### `GET /api/status`
-
-```json
-{
-  "activeUsers": 4,
-  "threshold": 10,
-  "currentApi": 1,
-  "isFallbackMode": false,
-  "keysConfigured": true
-}
-```
-
-## Use the router in your own code
-
-`routeMessage` does not depend on Groq. Give it a function that calls your provider:
-
-```js
-import { createSessionTracker, routeMessage } from './static/router.js';
-
-const sessions = createSessionTracker();
-
-async function answer(userId, message) {
-  sessions.register(userId);
-  return routeMessage({
-    activeUsers: sessions.count(),
-    threshold: 10,
-    call: (route) => (route === 'primary' ? askPrimary(message) : askFallback(message)),
-  });
-}
-```
-
-`askPrimary` and `askFallback` are yours to write. When a request fails, they should throw an error with the
-HTTP code in `status`, so the router knows whether to retry.
+| Variable | Default | Description |
+|---|---|---|
+| `ADMIN_KEY` | Made up at start | Protects the dashboard and admin API. Required when `NODE_ENV` is `production` |
+| `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | | Provider keys |
+| `OLLAMA_URL` | `http://localhost:11434` | Address of Ollama |
+| `CUSTOM_BASE_URL`, `CUSTOM_API_KEY`, `CUSTOM_MODEL` | | Your own endpoint |
+| `DATABASE_URL` | Built-in database | PostgreSQL server |
+| `HOST`, `PORT` | `127.0.0.1`, `3000` | Address of the gateway |
+| `METRICS_HOST`, `METRICS_PORT` | `127.0.0.1`, `9464` | Address of the metrics |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | | Where to send traces |
+| `GATEWAY_CONFIG` | `gateway.yaml` | Another config file |
 
 ## Project structure
 
 ```
-node-backend.js       Express server and API
-static/
-  router.js           Routing rules, session count and the Groq call
-  app.js              Page logic
-  index.html          Page, for both the server and the live demo
-  style.css           Light and dark themes
-test.js               Tests for the routing rules
+gateway.yaml          Providers, models and prices
+src/
+  server.ts           Starts everything in Node
+  gateway.ts          Puts the parts together, also used by the tests and the demo
+  proxy.ts            One request from start to end, including streams
+  failover.ts         Tries providers in order
+  health.ts           Rests providers that keep failing
+  limits.ts           Budgets and rate limits
+  admin.ts, store.ts  Teams, keys and the request log
+  providers/          OpenAI format, Anthropic translation, streaming
+  db/                 PostgreSQL, PGlite and migrations
+  telemetry*.ts       Metrics and traces
+web/                  Dashboard in plain HTML, CSS and JavaScript
+demo/                 Simulated providers for the live demo
+deploy/               Prometheus, alerts and Grafana
+test/                 Tests
 docs/
-  architecture.md     How routing works and why
-  simulate.md         Ways to simulate traffic, including k6
+  architecture.md     Why it works the way it does
+  simulate.md         Ways to test failover and limits
 ```
 
 ## Tests
@@ -263,17 +375,19 @@ docs/
 npm test
 ```
 
-The tests cover choosing a key, counting and expiring sessions, retries, and what happens when both keys
-fail. They need no API keys. GitHub Actions runs them on every push and pull request to `main`, and again
-before the demo is deployed.
+The tests run the gateway against a real PostgreSQL engine and fake providers: failover on each kind of
+error, broken streams, budgets under parallel requests, and rate limits. Others start the real server and use
+it with the official OpenAI client. They need no API keys. GitHub Actions also runs them against a PostgreSQL
+server and starts the whole Docker stack.
 
 ## Limits
 
-- Sessions are counted in memory, so the count covers one server process.
-- Groq applies rate limits per organization. Two keys from the same organization share one limit, so the
-  fallback will not get around a `429` there.
-- Both keys use the same Groq model, `openai/gpt-oss-20b`.
-- Each message is sent on its own, without the earlier conversation.
+- Each gateway process learns for itself which providers are down, and counts `max_concurrency` for itself.
+- Costs are reserved from an estimate. If a prompt has more tokens than estimated, or a request without
+  `max_tokens` gets a very long reply, the real cost is billed and a team can end up slightly over its budget.
+- When a provider does not report usage, tokens are estimated from the length of the text.
+- Requests of one team are admitted one after the other, which takes a few milliseconds each.
+- There is one admin key, without separate admin accounts.
 
 ## License
 
