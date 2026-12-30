@@ -17,7 +17,7 @@
 <img alt="Ollama" src="https://img.shields.io/badge/Ollama-000000?style=flat-square&logo=ollama&logoColor=white">
 <img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white">
 
-**[Live demo](https://darsh-nandu.github.io/ai-failover/)** &nbsp;|&nbsp; **[Quick start](#quick-start)** &nbsp;|&nbsp; **[How it works](#how-it-works)** &nbsp;|&nbsp; **[Architecture](#architecture)** &nbsp;|&nbsp; **[Reference](#reference)**
+**[Live app](https://ai-failover-152-70-79-92.sslip.io)** &nbsp;|&nbsp; **[Browser demo](https://darsh-nandu.github.io/ai-failover/)** &nbsp;|&nbsp; **[Quick start](#quick-start)** &nbsp;|&nbsp; **[How it works](#how-it-works)** &nbsp;|&nbsp; **[Architecture](#architecture)** &nbsp;|&nbsp; **[Reference](#reference)**
 
 </div>
 
@@ -30,9 +30,14 @@ Calling a provider directly works until it has a bad day, or until one script sp
 The gateway takes care of both. When a provider is down, slow or rate limited, **the next one answers**. And each team
 has **a budget that parallel requests cannot spend twice**.
 
-It runs on your own computer or server, with one command and a built-in database.
-**[Try the live demo](https://darsh-nandu.github.io/ai-failover/)** to use it without installing anything. It runs the
-real gateway and a real PostgreSQL inside the browser tab, with simulated providers.
+**[Use the live app](https://ai-failover-152-70-79-92.sslip.io)** with real models, without signing up. Switch a provider off, ask a
+question, and watch the next one answer. You also get a free key for your own code that works for 24 hours.
+
+<a href="https://ai-failover-152-70-79-92.sslip.io"><img alt="The start page. Groq is switched off, so the yellow cable has moved on to Mistral, which answered the question" src="docs/images/start.png" width="100%"></a>
+
+It also runs on your own computer or server, with one command and a built-in database. The
+**[browser demo](https://darsh-nandu.github.io/ai-failover/)** shows what its owner sees: teams, budgets and a day of
+traffic with an outage in it. There, the real gateway and a real PostgreSQL run inside the tab, with simulated providers.
 
 ### Features
 
@@ -44,6 +49,8 @@ real gateway and a real PostgreSQL inside the browser tab, with simulated provid
 | **Team budgets** | Dollars per day, week or month. The cost is reserved before the call, not counted after it. |
 | **Rate limits** | Requests and tokens per minute for each team, over a sliding window. |
 | **Any provider** | OpenAI, Anthropic, Gemini, Groq, Mistral, OpenRouter, Ollama, and every server that speaks the OpenAI API. |
+| **Practice outages** | Let a provider pretend to be down, limited or slow for one team, and see what its app does. |
+| **Free workspaces** | Let visitors try your gateway without an account, inside hard daily limits. Off by default. |
 | **Keys in one place** | Apps get gateway keys that you can revoke. Provider keys never leave the gateway. |
 | **Nothing hidden** | Prometheus metrics, OpenTelemetry traces, a Grafana dashboard, and a log with the cost of every request. |
 | **Private log** | Prompts and replies are never stored. |
@@ -60,12 +67,12 @@ real gateway and a real PostgreSQL inside the browser tab, with simulated provid
 <td width="58%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/step-key-dark.png"><img alt="A new key, ready to copy" src="docs/images/step-key-light.png" width="480"></picture></td>
 </tr>
 <tr>
-<td width="42%" valign="top"><h3>3. Let a provider fail</h3><p>Anthropic is overloaded, so it rests and Gemini answers. The app gets a normal reply and does not have to do anything.</p></td>
-<td width="58%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/step-failover-dark.png"><img alt="The line switches from Anthropic, which is resting, to Gemini" src="docs/images/step-failover-light.png" width="480"></picture></td>
+<td width="42%" valign="top"><h3>3. Let a provider fail</h3><p>Groq gives no answer, so the gateway asks Mistral. The app gets a normal reply and does not have to do anything. You can switch a provider off yourself to see it.</p></td>
+<td width="58%"><img alt="The cable has moved from Groq, which is switched off, to Mistral, which answered" src="docs/images/step-failover.png" width="480"></td>
 </tr>
 <tr>
-<td width="42%" valign="top"><h3>4. See where the money went</h3><p>The log lists which providers were tried, why they failed, what it cost and how long it took. Requests over the budget are blocked before they cost anything.</p></td>
-<td width="58%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/step-log-dark.png"><img alt="The request log, with two requests that moved to Gemini and one blocked by the budget" src="docs/images/step-log-light.png" width="480"></picture></td>
+<td width="42%" valign="top"><h3>4. See where the money went</h3><p>See who answered, what it cost, and how many answers you would have lost in an outage. The log explains each request: which providers were tried, why they failed and how long each one took.</p></td>
+<td width="58%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/step-log-dark.png"><img alt="A day of traffic. Groq was down for two hours, and Mistral answered in that time" src="docs/images/step-log-light.png" width="480"></picture></td>
 </tr>
 </table>
 
@@ -86,14 +93,14 @@ git clone https://github.com/Darsh-Nandu/ai-failover && cd ai-failover && npm in
 | OpenAI, Anthropic, Gemini | Put a key in `.env` | Larger models |
 | Your own server | Set `CUSTOM_BASE_URL` in `.env` | vLLM, LM Studio and others |
 
-**3. Start it**, then open http://localhost:3000.
+**3. Start it**, then open the link that it prints.
 
 ```bash
 npm start
 ```
 
-It prints an admin key for the dashboard. Set `ADMIN_KEY` in `.env` to keep the same one. Create a team there, then a
-key for it.
+It prints a link that signs you in to the dashboard. Set `ADMIN_KEY` in `.env` to keep the same key. Create a team
+there, then a key for it.
 
 ### In your app
 
@@ -241,12 +248,12 @@ flowchart LR
 
 | Part | Built with | What it does |
 |:--|:--|:--|
-| Gateway | TypeScript, Hono | Checks, routes, streams and bills. Node runs it directly, with no build step |
+| Gateway | TypeScript, Hono | Checks, routes, streams and bills |
 | Database | PostgreSQL, PGlite | Teams, keys, usage and the log. PGlite is PostgreSQL inside the gateway, for when you have no server |
 | Metrics | OpenTelemetry, Prometheus | Requests, costs, delays, failovers and budgets |
 | Traces | OpenTelemetry | One span per request, and one inside it for each provider that was tried |
-| Dashboard | HTML, CSS and JavaScript | Teams, keys, provider health, the log, and a playground |
-| Live demo | PGlite, esbuild | The same gateway and dashboard in one browser tab |
+| Pages | React, esbuild | The start page with the live board, and the dashboard with teams, traffic, provider health and the log |
+| Browser demo | PGlite | The same gateway and pages in one browser tab |
 
 ### Design decisions
 
@@ -271,7 +278,8 @@ how to cause failures and reach limits on purpose.
 - **The gateway** listens on your computer only, until you set `HOST`. To let others in, put a reverse proxy with HTTPS
   in front of it.
 - **Metrics** have a port of their own, because they show what each team spends.
-- **There is one admin key,** without separate admin accounts.
+- **There is one admin key,** without separate admin accounts. After ten wrong keys, an address has to wait ten minutes.
+- **Visitors** are counted by a code made from their network and the date. The address itself is not stored.
 
 ### Database
 
@@ -332,12 +340,14 @@ src/
   health.ts           rests the ones that keep failing
   limits.ts           budgets and rate limits
   admin.ts, store.ts  teams, keys and the request log
+  workspace.ts        what a team sees of itself, and workspaces for visitors
+  outages.ts          providers that pretend to fail
   providers/          the OpenAI format, the translation for Anthropic, streaming
   db/                 PostgreSQL, PGlite and migrations
   telemetry*.ts       metrics and traces
-web/                  the dashboard
-demo/                 simulated providers for the live demo
-deploy/               Prometheus, alerts and Grafana
+web/                  the start page and the dashboard
+demo/                 simulated providers and traffic for the browser demo
+deploy/               the public site, Prometheus, alerts and Grafana
 test/                 tests that need no network and no keys
 docs/                 architecture, and ways to test failover
 ```
@@ -392,12 +402,15 @@ schema, goes to the next target.
 
 | Name | Default | What it is |
 |:--|:--|:--|
-| `ADMIN_KEY` | Made up at each start | For the dashboard and admin API. Required if `NODE_ENV` is `production` |
+| `ADMIN_KEY` | Made up at each start | For the dashboard and admin API. Required if `NODE_ENV` is `production`, with at least 16 characters |
 | `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | | Provider keys |
 | `OLLAMA_URL` | `http://localhost:11434` | Where Ollama runs |
 | `CUSTOM_BASE_URL`, `CUSTOM_API_KEY`, `CUSTOM_MODEL` | | Your own server |
 | `DATABASE_URL` | Built-in database in `data/` | A PostgreSQL server |
+| `DATABASE_POOL` | `20` | Most connections to that server |
 | `HOST`, `PORT` | `127.0.0.1`, `3000` | Address of the gateway |
+| `TRUST_PROXY` | `false` | Set it to `true` behind a web server that adds `X-Forwarded-For` |
+| `LOG_REQUESTS` | `false` | Set it to `true` for one line of JSON per request, without what people wrote |
 | `METRICS_HOST`, `METRICS_PORT` | `127.0.0.1`, `9464` | Address of the metrics |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | | Where to send traces |
 | `GATEWAY_CONFIG` | `gateway.yaml` | Another config file |
@@ -415,6 +428,7 @@ Send the gateway key as `Authorization: Bearer gw_...`.
 | `POST /v1/chat/completions` | Chat, with or without `stream` |
 | `POST /v1/embeddings` | Embeddings |
 | `GET /v1/models` | Models this team may use |
+| `GET /team`, `/team/models`, `/team/requests`, `/team/stats` | The team of this key: its budget, providers, log and traffic |
 | `GET /health` | `200` when the database answers |
 
 | Status | Code | What it means |
@@ -424,7 +438,11 @@ Send the gateway key as `Authorization: Bearer gw_...`.
 | `403` | `team_disabled` | The team is turned off |
 | `404` | `model_not_found` | No such model, or not for this team |
 | `429` | `requests_per_minute`, `tokens_per_minute` | Wait for `retry-after` seconds |
+| `429` | `too_many_at_once` | A visitor has several requests running |
 | `503` | `all_providers_failed` | Every provider failed. `attempts` lists why |
+| `503` | `gateway_busy` | The gateway is at `max_parallel` |
+
+Every reply has an `x-request-id`. The log and the dashboard show the same id.
 
 </details>
 
@@ -438,11 +456,13 @@ The dashboard uses this API. Send the admin key as `Authorization: Bearer ...`.
 |:--|:--|
 | `GET /admin/teams` | Teams, with what they spent |
 | `POST /admin/teams` | Create a team |
-| `PATCH /admin/teams/{id}` | Change it |
+| `PATCH /admin/teams/{id}` | Change it. `{"outages": {"groq": "down"}}` starts a practice outage |
+| `DELETE /admin/teams/{id}` | Delete it with its keys and its log |
 | `GET /admin/teams/{id}/keys` | List its keys |
 | `POST /admin/teams/{id}/keys` | Create a key. It is shown once |
 | `DELETE /admin/keys/{id}` | Revoke a key |
-| `GET /admin/requests?team=&before=&limit=` | The request log |
+| `GET /admin/requests?team=&outcome=&before=&limit=` | The request log |
+| `GET /admin/stats?hours=24&team=` | Traffic over time, delays, and how each provider did |
 | `GET /admin/usage?days=30` | Requests, tokens and cost per day, team, model and provider |
 | `GET /admin/models` | Models, their targets, and whether each one works |
 
@@ -506,6 +526,20 @@ container can reach it.
 </details>
 
 <details>
+<summary><b>Put it on a server</b></summary>
+<br>
+
+[`deploy/deploy.sh`](deploy/deploy.sh) is how the live app gets to its server. It builds the image, sends it over SSH,
+saves the database and starts the new version. If that one does not answer, it goes back to the version before it.
+[deploy/README.md](deploy/README.md) explains the settings, HTTPS and the limits for visitors.
+
+```bash
+SERVER=user@host ./deploy/deploy.sh
+```
+
+</details>
+
+<details>
 <summary><b>Common problems</b></summary>
 <br>
 
@@ -527,8 +561,8 @@ container can reach it.
 |:--|:--|
 | Start and restart on changes | `npm run dev` |
 | Test and check types | `npm test` |
-| Test against a PostgreSQL server, which is emptied | `TEST_DATABASE_URL=postgres://... node --test test/gateway.test.ts` |
-| Build the live demo into `dist/` | `npm run build:demo` |
+| Test against a PostgreSQL server, which is emptied | `TEST_DATABASE_URL=postgres://... node --test --test-concurrency=1 test/gateway.test.ts test/visitors.test.ts` |
+| Build the browser demo into `dist/demo` | `npm run build:demo` |
 
 The tests run the gateway against a real PostgreSQL engine and stand-in providers that fail in every way listed above.
 They cover broken streams, budgets under parallel requests, rate limits and the translation for Anthropic. Others start
@@ -540,7 +574,8 @@ starts the whole Docker stack.
 | Version | What it added |
 |:--|:--|
 | [1](https://github.com/Darsh-Nandu/ai-failover/tree/15b007f) | A router between two Groq keys that switches when traffic is high or the first key fails |
-| 2 | A gateway for many providers, with teams, budgets, rate limits, a database, metrics and traces |
+| [2](https://github.com/Darsh-Nandu/ai-failover/tree/d0610d1) | A gateway for many providers, with teams, budgets, rate limits, a database, metrics and traces |
+| 3 | A live app with real models, free workspaces, practice outages, traffic statistics, and new pages |
 
 ## License
 

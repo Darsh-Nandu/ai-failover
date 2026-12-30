@@ -76,7 +76,34 @@ returns something that turns a `Request` into a `Response`. Nothing in it depend
 
 - on a server, with `pg` and the real `fetch`
 - in the tests, with PGlite and a `fetch` that plays the providers, including broken ones
-- in the live demo, with PGlite inside the browser tab
+- in the browser demo, with PGlite inside the browser tab
+
+## Visitors
+
+With a `visitors` section in the config, anyone can open a workspace without signing up. It is a team like any other,
+with a budget, limits and one key, so there is no second path through the code that could forget a check. It only
+differs in three ways: it can change its own limits within the config, it is deleted after a day, and each question is
+also counted for the address and for all visitors together.
+
+Deleting the workspace does not give the questions back, because the count belongs to the address. The address itself
+is not stored. The gateway keeps a hash of the network, the date and the admin key, so the same visitor has another code
+the next day. IPv6 addresses count by their first 64 bits, since one connection usually has all addresses below that.
+
+## Practice outages
+
+Failover is hard to try, because nobody can switch off a provider. A team can tell the gateway to pretend that one is
+down, rate limited or too slow. The error is raised where the call to the provider would start, so everything after it is
+the normal path: retries, resting, metrics of the request, and the log.
+
+It only affects this team. The gateway keeps a separate health record for teams that practise, so their pretended
+failures never rest a provider for anybody else, and the metrics of the providers leave them out.
+
+## The pages
+
+The pages are React, bundled by esbuild into three files, with no request to another server. They get a function with the
+shape of `fetch`. On a server it is `fetch`, and in the browser demo it is the gateway in the same tab, so both use the
+same code. Signed in as a visitor, the dashboard reads `/team`, which only ever returns the team of the key. The owner's
+pages read `/admin`.
 
 ## What is stored
 

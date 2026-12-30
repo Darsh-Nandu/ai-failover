@@ -3,11 +3,13 @@
 You do not have to wait for an outage to see what the gateway does. These are the ways to cause one, from
 the simplest to the most realistic.
 
-## In the live demo
+## In the browser
 
-Open the [demo](https://darsh-nandu.github.io/ai-failover/) and press the buttons under the diagram, or tick
-"Make it fail" next to a provider and send your own message. The gateway is the real one, only the providers
-are simulated.
+Open the [live app](https://ai-failover-152-70-79-92.sslip.io), ask a question, then switch the provider off that
+answered and ask again. It only affects you.
+
+On your own gateway, open Providers in the dashboard, choose a team, and set what a provider does for it: be down,
+be rate limited, or be too slow. Set it back to "Works" when you are done.
 
 ## Break a provider
 
