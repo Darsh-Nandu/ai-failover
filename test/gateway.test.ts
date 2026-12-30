@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { Db } from '../src/db/index.ts';
 import { migrate } from '../src/db/index.ts';
-import { failReply, okReply, openTestDb, readEvents, setup, sse, textChunk, usageChunk } from './helpers.ts';
+import { CONFIG, failReply, okReply, openTestDb, readEvents, setup, sse, textChunk, usageChunk } from './helpers.ts';
 
 let db: Db;
 before(async () => {
@@ -205,13 +205,36 @@ test('a used up budget blocks with 402, and free models keep working', async () 
   assert.equal((await g.chat(t.key, { model: 'free' })).status, 200);
 });
 
-test('parallel requests cannot overspend a budget', async () => {
-  const g = await setup(db, { 'one.test': async () => (await new Promise((r) => setTimeout(r, 30)), okReply()) });
-  const t = await g.team({ budget_usd: 0.0065 }); // room for three requests of up to 0.00205
-  const all = await Promise.all(Array.from({ length: 12 }, () => g.chat(t.key)));
-  const count = (status: number) => all.filter((r) => r.status === status).length;
-  assert.deepEqual([count(200), count(402)], [3, 9]);
+test('parallel requests cannot spend the same money twice', async () => {
+  // No provider answers before all twelve requests were admitted or refused, however slow the machine is
+  let allDecided = () => {};
+  const decided = new Promise<void>((resolve) => (allDecided = resolve));
+  let refused = 0;
+  const check = () => g.sent.length + refused === 12 && allDecided();
+  const g = await setup(db, { 'one.test': async () => (check(), await decided, okReply()) }, CONFIG.replaceAll('timeout_ms: 200', 'timeout_ms: 30000'));
+  const t = await g.team({ budget_usd: 0.0065 }); // room for three requests of up to 0.0021
+  const all = await Promise.all(Array.from({ length: 12 }, async () => {
+    const res = await g.chat(t.key);
+    if (res.status === 402) refused++;
+    check();
+    return res.status;
+  }));
+  assert.deepEqual([all.filter((s) => s === 200).length, refused], [3, 9]);
   assert.equal((await g.spent(t.id)).reserved_usd, 0);
+});
+
+test('a budget holds when every request costs as much as it can', async () => {
+  const costly = async () => {
+    await new Promise((resolve) => setTimeout(resolve, Math.random() * 20));
+    return okReply('hello', { prompt_tokens: 1, completion_tokens: 100, total_tokens: 101 });
+  };
+  const g = await setup(db, { 'one.test': () => failReply(500), 'two.test': costly });
+  const t = await g.team({ budget_usd: 0.0215 }); // room for ten, whether they still hold 0.0021 each or have paid 0.00201
+  const all = await Promise.all(Array.from({ length: 40 }, async () => (await g.chat(t.key)).status));
+  assert.deepEqual([all.filter((s) => s === 200).length, all.filter((s) => s === 402).length], [10, 30]);
+  const { spent_usd, reserved_usd } = await g.spent(t.id);
+  assert.ok(spent_usd <= 0.0215 && spent_usd > 0.02, `spent ${spent_usd}`);
+  assert.equal(reserved_usd, 0);
 });
 
 test('a budget starts again with the next period', async () => {
