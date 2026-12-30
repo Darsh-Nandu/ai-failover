@@ -1,0 +1,39 @@
+# The gateway of the public site. Four companies, asked from top to bottom, all reached through one
+# address (MODELS_URL) that holds their keys. With keys of your own, use gateway.yaml as a model instead.
+# Prices are US dollars per million tokens, checked on 30 December 2026.
+
+settings:
+  circuit_failures: 2
+  circuit_cooldown_ms: 30000
+  default_max_tokens: 1000
+  request_log_days: 30
+  max_parallel: 24            # the server is small
+  max_body_mb: 1
+
+# The waiting times are short, because a slow provider is a reason to ask the next one.
+providers:
+  groq: { type: custom, label: Groq, base_url: "${MODELS_URL}", api_key: "${MODELS_KEY}", timeout_ms: 8000, idle_timeout_ms: 10000 }
+  mistral: { type: custom, label: Mistral, base_url: "${MODELS_URL}", api_key: "${MODELS_KEY}", timeout_ms: 6000, idle_timeout_ms: 10000 }
+  gemini: { type: custom, label: Google Gemini, base_url: "${MODELS_URL}", api_key: "${MODELS_KEY}", timeout_ms: 8000, idle_timeout_ms: 10000 }
+  cohere: { type: custom, label: Cohere, base_url: "${MODELS_URL}", api_key: "${MODELS_KEY}", timeout_ms: 12000, idle_timeout_ms: 10000 }
+
+models:
+  fast:
+    targets:
+      - { provider: groq, model: gpt-oss-20b, input_price: 0.17, output_price: 0.36, params: { reasoning_effort: low } }
+      - { provider: mistral, model: ministral-14b, input_price: 0.20, output_price: 0.20 }
+      - { provider: gemini, model: gemini-3.1-flash-lite, input_price: 0.25, output_price: 1.50 }
+      - { provider: cohere, model: command-r7b, input_price: 0.0375, output_price: 0.15 }
+
+# Anyone can open a workspace on the start page. These limits protect the provider keys.
+visitors:
+  hours: 24
+  models: [fast]
+  requests_per_day: 40        # for one address
+  workspaces_per_day: 5       # for one address
+  total_requests_per_day: 300 # for everyone together
+  max_tokens: 400
+  max_parallel: 3
+  budget_usd: 0.02
+  rpm: 12
+  tpm: 10000

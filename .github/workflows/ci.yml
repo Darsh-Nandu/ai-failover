@@ -38,7 +38,7 @@ jobs:
         run: npm test
 
       - name: Run the gateway tests with a PostgreSQL server
-        run: node --test test/gateway.test.ts
+        run: node --test --test-concurrency=1 test/gateway.test.ts test/visitors.test.ts
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
 
@@ -46,7 +46,7 @@ jobs:
     name: Start the Docker Stack
     runs-on: ubuntu-latest
     env:
-      ADMIN_KEY: ci-admin-key
+      ADMIN_KEY: only-for-this-ci-run
       POSTGRES_PASSWORD: ci
     steps:
       - name: Checkout
@@ -66,6 +66,7 @@ jobs:
             echo "$1 did not return $2, but:"; curl -s "$1" | head -c 1000; exit 1
           }
           expect localhost:3000/health '"database":"postgres"'
+          expect localhost:3000/ 'id="root"'
           curl -s -X POST localhost:3000/v1/chat/completions
           expect localhost:3030/api/dashboards/uid/ai-failover '"title":"AI Failover"'
           expect localhost:9090/api/v1/targets '"health":"up"'
