@@ -1,6 +1,6 @@
 {
   "name": "ai-failover",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "description": "LLM gateway with per-team budgets, rate limits and automatic failover across OpenAI, Anthropic, Gemini, Groq, Ollama and custom endpoints",
   "type": "module",
@@ -8,11 +8,12 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "start": "node src/server.ts",
-    "dev": "node --watch src/server.ts",
+    "build": "node scripts/build.ts web server",
+    "start": "node scripts/build.ts web && node src/server.ts",
+    "dev": "node scripts/build.ts web && node --watch src/server.ts",
     "check": "tsc",
-    "test": "tsc && node --test test/*.test.ts",
-    "build:demo": "node scripts/build-demo.ts"
+    "test": "tsc && node scripts/build.ts web && node --test test/*.test.ts",
+    "build:demo": "node scripts/build.ts demo"
   },
   "keywords": [
     "llm",
@@ -45,10 +46,16 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@fontsource-variable/instrument-sans": "^6.0.0",
+    "@fontsource-variable/literata": "^6.0.2",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
     "openai": "^7.82.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^7.1.2"
   }
 }

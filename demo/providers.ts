@@ -1,66 +1,46 @@
-/** Stand-ins for the AI providers. Each one answers in the format of the real API, so the real adapters are used. */
+/** Plays the providers. It answers in their real format, so the gateway does all of its usual work. */
 
-const HOSTS: Record<string, string> = {
-  'api.anthropic.com': 'anthropic',
-  'generativelanguage.googleapis.com': 'gemini',
-  localhost: 'ollama',
-};
+const ANSWERS: [RegExp, string][] = [
+  [/sky/i, 'Air scatters blue light far more than red light. When you look away from the sun, you see that scattered light, so the sky looks blue. In the evening, sunlight crosses much more air, most of the blue is lost on the way, and what is left looks orange.'],
+  [/dns/i, 'DNS turns a name such as example.com into the number that computers use to find each other. Your device asks a DNS server for it before it opens a page, and remembers the reply for a while so that the next visit is faster.'],
+  [/octop/i, 'An octopus has three hearts and blue blood. Two of the hearts pump blood through the gills, and the third one stops beating while it swims. That makes swimming tiring, so it mostly crawls.'],
+];
+const OTHER = 'This reply is played by the page, so it cannot answer your own question. The version with real models can. Everything around the reply is real, such as the limits, the budget and the log.';
 
-const REPLIES: Record<string, string> = {
-  anthropic: 'This is a simulated reply from Claude. The gateway sent your message to Anthropic, the first provider in the list, and translated it to and from the Messages API on the way.',
-  gemini: 'This is a simulated reply from Gemini. The gateway moved on to this provider because Anthropic was not available. Your app would not notice, since the reply has the same format.',
-  ollama: 'This is a simulated reply from a local model. No cloud provider was used for it, so it costs nothing.',
+/** How long a provider thinks, and how long it takes for a word, in milliseconds. */
+const SPEED: Record<string, [number, number]> = {
+  'api.groq.com': [320, 12],
+  'generativelanguage.googleapis.com': [560, 24],
+  'api.mistral.ai': [430, 18],
+  'api.cohere.ai': [390, 26],
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function createProviders() {
-  const failing = new Set<string>();
+export async function simulate(url: string, init: RequestInit): Promise<Response> {
+  const [think, word] = SPEED[new URL(url).hostname] ?? [300, 15];
+  const { model, messages } = JSON.parse(init.body as string) as { model: string; messages: { content: string }[] };
+  await sleep(think * (0.8 + Math.random() * 0.4));
 
-  return {
-    failing,
-    async fetch(url: string, init: RequestInit): Promise<Response> {
-      const name = HOSTS[new URL(url).hostname]!;
-      await sleep(120 + Math.random() * 120);
-      if (failing.has(name)) return Response.json({ error: { message: 'Overloaded' } }, { status: name === 'anthropic' ? 529 : 503 });
-
-      const body = JSON.parse(init.body as string);
-      const input = Math.ceil(JSON.stringify(body.messages).length / 4) + 40;
-      const words = REPLIES[name]!.match(/\S+\s*/g)!;
-      const usage = { input, output: Math.round(words.length * 1.4) };
-      return new Response(stream(name === 'anthropic' ? anthropic(body.model, words, usage) : openai(body.model, words, usage)), {
-        headers: { 'content-type': 'text/event-stream' },
-      });
-    },
-  };
-}
-
-type Usage = { input: number; output: number };
-
-function* anthropic(model: string, words: string[], usage: Usage) {
-  yield { type: 'message_start', message: { id: 'msg_demo', model, usage: { input_tokens: usage.input, output_tokens: 1 } } };
-  yield { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } };
-  for (const text of words) yield { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } };
-  yield { type: 'content_block_stop', index: 0 };
-  yield { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: usage.output } };
-  yield { type: 'message_stop' };
-}
-
-function* openai(model: string, words: string[], usage: Usage) {
-  const chunk = (delta: object, finish_reason: string | null = null) => ({ id: 'demo', object: 'chat.completion.chunk', model, choices: [{ index: 0, delta, finish_reason }] });
-  for (const content of words) yield chunk({ content });
-  yield chunk({}, 'stop');
-  yield { id: 'demo', object: 'chat.completion.chunk', model, choices: [], usage: { prompt_tokens: usage.input, completion_tokens: usage.output, total_tokens: usage.input + usage.output } };
-}
-
-function stream(events: Generator<object>): ReadableStream<Uint8Array> {
+  const question = messages.at(-1)?.content ?? '';
+  const words = (ANSWERS.find(([about]) => about.test(question))?.[1] ?? OTHER).match(/\S+\s*/g)!;
+  const prompt_tokens = Math.ceil(JSON.stringify(messages).length / 4) + 40;
+  const completion_tokens = Math.round(words.length * 1.4);
   const encoder = new TextEncoder();
-  return new ReadableStream({
-    async pull(controller) {
-      const { value, done } = events.next();
-      if (done) return controller.close();
-      await sleep(18);
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
-    },
-  });
+  const chunk = (more: object) => encoder.encode(`data: ${JSON.stringify({ id: 'demo', object: 'chat.completion.chunk', model, choices: [], ...more })}\n\n`);
+  let next = 0;
+  return new Response(
+    new ReadableStream({
+      async pull(controller) {
+        if (next < words.length) {
+          await sleep(word);
+          return controller.enqueue(chunk({ choices: [{ index: 0, delta: { content: words[next++] }, finish_reason: null }] }));
+        }
+        controller.enqueue(chunk({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }));
+        controller.enqueue(chunk({ usage: { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens } }));
+        controller.close();
+      },
+    }),
+    { headers: { 'content-type': 'text/event-stream' } },
+  );
 }
