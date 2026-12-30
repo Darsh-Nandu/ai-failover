@@ -82,7 +82,7 @@ export const textChunk = (content: string, finish_reason: string | null = null) 
 export const usageChunk = { id: 'x', object: 'chat.completion.chunk', choices: [], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } };
 
 export async function setup(db: Db, handlers: Record<string, Handler> = {}, yaml = CONFIG) {
-  await db.query('TRUNCATE teams, api_keys, rate_windows, reservations, usage_days, requests, visitor_days');
+  await db.query('TRUNCATE teams, api_keys, rate_windows, rate_limits, reservations, usage_days, requests, visitor_days');
   const clock = { now: Date.parse('2026-12-27T10:00:30Z') };
   const sent: Sent[] = [];
   const errors: unknown[] = [];

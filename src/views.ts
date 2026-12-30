@@ -41,6 +41,7 @@ export const teamJson = (t: Team) => ({
   budget_period: t.budgetPeriod,
   rpm: t.rpm,
   tpm: t.tpm,
+  rate_type: t.rateType,
   allowed_models: t.allowedModels,
   disabled: t.disabled,
   outages: t.outages,

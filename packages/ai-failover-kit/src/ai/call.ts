@@ -1,9 +1,8 @@
-import type { Target } from '../config.ts';
-import { UpstreamError } from '../errors.ts';
+import { TimeoutError, UpstreamError } from '../failover/errors.ts';
 import { anthropicAdapter } from './anthropic.ts';
 import { openaiAdapter } from './openai.ts';
-import { readSse, TimeoutError } from './sse.ts';
-import type { Adapter, Json, Kind } from './types.ts';
+import { readSse } from './sse.ts';
+import type { Adapter, Json, Kind, Target } from './types.ts';
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 

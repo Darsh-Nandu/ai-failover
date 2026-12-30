@@ -98,4 +98,10 @@ export const migrations: string[][] = [
       PRIMARY KEY (day, visitor)
     )`,
   ],
+  [
+    // Teams choose how their limits per minute are counted. The state belongs to the kit, see its postgresStore.
+    // `rate_windows` is no longer used, but stays for one version, so that the last one can still be started again
+    `ALTER TABLE teams ADD COLUMN rate_type text NOT NULL DEFAULT 'sliding-window'`,
+    `CREATE TABLE rate_limits (key text PRIMARY KEY, state jsonb NOT NULL, expires_at double precision NOT NULL)`,
+  ],
 ];

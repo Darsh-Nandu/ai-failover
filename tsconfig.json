@@ -14,5 +14,5 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["src", "test", "demo", "scripts", "web/src"]
+  "include": ["src", "packages/*/src", "packages/*/test", "packages/*/build.ts", "test", "demo", "scripts", "web/src"]
 }

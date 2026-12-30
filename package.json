@@ -1,9 +1,13 @@
 {
-  "name": "ai-failover",
-  "version": "3.1.0",
+  "name": "ai-failover-gateway",
+  "version": "3.2.0",
   "private": true,
   "description": "LLM gateway with per-team budgets, rate limits and automatic failover across OpenAI, Anthropic, Gemini, Groq, Ollama and custom endpoints",
   "type": "module",
+  "imports": {
+    "#kit": "./packages/ai-failover-kit/src/index.ts",
+    "#kit/*": "./packages/ai-failover-kit/src/*.ts"
+  },
   "engines": {
     "node": ">=22.18"
   },
@@ -12,8 +16,9 @@
     "start": "node scripts/build.ts web && node src/server.ts",
     "dev": "node scripts/build.ts web && node --watch src/server.ts",
     "check": "tsc",
-    "test": "tsc && node scripts/build.ts web && node --test test/*.test.ts",
-    "build:demo": "node scripts/build.ts demo"
+    "test": "tsc && node scripts/build.ts web && node --test test/*.test.ts packages/*/test/*.test.ts",
+    "build:demo": "node scripts/build.ts demo",
+    "build:kit": "node packages/ai-failover-kit/build.ts"
   },
   "keywords": [
     "llm",
@@ -48,14 +53,19 @@
   "devDependencies": {
     "@fontsource-variable/instrument-sans": "^6.0.0",
     "@fontsource-variable/literata": "^6.0.2",
+    "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
+    "express": "^5.3.0",
+    "fastify": "^5.12.10",
+    "ioredis": "^6.2.0",
     "openai": "^7.82.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "redis": "^6.4.0",
     "typescript": "^7.1.2"
   }
 }

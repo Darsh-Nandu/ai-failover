@@ -1,12 +1,13 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
+import { networkOf } from '#kit/web/address';
 import { bearer } from './auth.ts';
 import type { Config } from './config.ts';
 import { GatewayError } from './errors.ts';
 import type { Health } from './health.ts';
 import { nanoToUsd, usdToNano } from './money.ts';
-import { createThrottle, networkOf } from './network.ts';
-import { sha256, type Store, type TeamInput } from './store.ts';
+import { createThrottle } from './network.ts';
+import { RATE_TYPES, sha256, type Store, type TeamInput } from './store.ts';
 import { check, keyJson, modelsJson, outagesSchema, readJson, requestJson, requestQuery, statsJson, statsQuery, teamJson, teamStatusJson } from './views.ts';
 
 /** Wrong admin keys one address may send before it has to wait. */
@@ -21,6 +22,7 @@ const teamFields = {
   budget_period: z.enum(['day', 'week', 'month']),
   rpm: limit,
   tpm: limit,
+  rate_type: z.enum(RATE_TYPES),
   allowed_models: z.array(z.string()).nullable(),
   disabled: z.boolean(),
   outages: z.record(z.string(), z.enum(['down', 'limited', 'slow'])),
@@ -32,6 +34,7 @@ const newTeam = z.strictObject({
   budget_period: teamFields.budget_period.default('month'),
   rpm: limit.default(null),
   tpm: limit.default(null),
+  rate_type: teamFields.rate_type.default('sliding-window'),
   allowed_models: teamFields.allowed_models.default(null),
   disabled: z.boolean().default(false),
   outages: teamFields.outages.default({}),
@@ -55,6 +58,7 @@ function toInput(body: Partial<z.infer<typeof newTeam>>): Partial<TeamInput> {
     budgetPeriod: body.budget_period,
     rpm: body.rpm,
     tpm: body.tpm,
+    rateType: body.rate_type,
     allowedModels: body.allowed_models,
     disabled: body.disabled,
     outages: body.outages,

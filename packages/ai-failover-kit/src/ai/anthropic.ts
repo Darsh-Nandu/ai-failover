@@ -1,4 +1,4 @@
-import { UnsupportedError, UpstreamError } from '../errors.ts';
+import { UnsupportedError, UpstreamError } from '../failover/errors.ts';
 import { jsonHeaders, type Adapter, type Json } from './types.ts';
 
 const API_VERSION = '2026-10-21';

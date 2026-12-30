@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { Db } from '../src/db/index.ts';
-import { createThrottle, networkOf } from '../src/network.ts';
+import { networkOf } from '#kit/web/address';
+import { createThrottle } from '../src/network.ts';
 import { ADMIN_KEY, CONFIG, failReply, okReply, openTestDb, readEvents, setup, sse, textChunk, usageChunk } from './helpers.ts';
 
 let db: Db;
@@ -147,6 +148,8 @@ test('visitors change only their own workspace, and only downwards', async () =>
   assert.equal((await g.mine('GET', '/models', key)).body.models[0].targets[0].outage, 'down');
   assert.equal((await g.mine('PATCH', '', key, { budget_usd: 2 })).status, 400);
   assert.equal((await g.mine('PATCH', '', key, { rpm: 101 })).status, 400);
+  assert.equal((await g.mine('PATCH', '', key, { rate_type: 'gcra' })).body.team.rate_type, 'gcra');
+  assert.equal((await g.mine('PATCH', '', key, { rate_type: 'none' })).status, 400);
   assert.equal((await g.mine('PATCH', '', key, { allowed_models: null })).status, 400);
   assert.equal((await g.mine('PATCH', '', key, { budget_usd: 0 })).status, 200);
   assert.equal(await code(await g.chat(key)), 'budget_exceeded');

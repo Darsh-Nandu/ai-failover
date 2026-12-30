@@ -1,0 +1,85 @@
+{
+  "name": "ai-failover-kit",
+  "version": "0.1.0",
+  "description": "Rate limiting and failover for any JavaScript app: eight kinds of limits, circuit breaker, and an AI client that switches providers. No dependencies.",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./express": {
+      "types": "./dist/web/express.d.ts",
+      "default": "./dist/web/express.js"
+    },
+    "./fastify": {
+      "types": "./dist/web/fastify.d.ts",
+      "default": "./dist/web/fastify.js"
+    },
+    "./hono": {
+      "types": "./dist/web/hono.d.ts",
+      "default": "./dist/web/hono.js"
+    },
+    "./fetch": {
+      "types": "./dist/web/fetch.d.ts",
+      "default": "./dist/web/fetch.js"
+    },
+    "./redis": {
+      "types": "./dist/stores/redis.d.ts",
+      "default": "./dist/stores/redis.js"
+    },
+    "./postgres": {
+      "types": "./dist/stores/postgres.d.ts",
+      "default": "./dist/stores/postgres.js"
+    }
+  },
+  "peerDependencies": {
+    "fastify": ">=4",
+    "hono": ">=4"
+  },
+  "peerDependenciesMeta": {
+    "fastify": {
+      "optional": true
+    },
+    "hono": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "build": "node build.ts",
+    "prepack": "node build.ts"
+  },
+  "keywords": [
+    "rate-limit",
+    "rate-limiter",
+    "failover",
+    "circuit-breaker",
+    "token-bucket",
+    "sliding-window",
+    "gcra",
+    "llm",
+    "openai",
+    "anthropic",
+    "express",
+    "fastify",
+    "hono",
+    "nextjs",
+    "redis"
+  ],
+  "author": "Darsh-Nandu",
+  "license": "MIT",
+  "homepage": "https://github.com/Darsh-Nandu/ai-failover/tree/main/packages/ai-failover-kit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Darsh-Nandu/ai-failover.git",
+    "directory": "packages/ai-failover-kit"
+  },
+  "bugs": "https://github.com/Darsh-Nandu/ai-failover/issues"
+}

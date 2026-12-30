@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import type { Fetch } from '#kit/ai/call';
 import { createAdmin } from './admin.ts';
 import { createAuth } from './auth.ts';
 import type { Config } from './config.ts';
@@ -8,7 +9,6 @@ import { GatewayError } from './errors.ts';
 import { createHealth } from './health.ts';
 import { createLimits } from './limits.ts';
 import { nanoToUsd } from './money.ts';
-import type { Fetch } from './providers/call.ts';
 import { createProxy, type RequestLine } from './proxy.ts';
 import { createStore } from './store.ts';
 import { createWorkspace } from './workspace.ts';

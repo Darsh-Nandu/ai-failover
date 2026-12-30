@@ -1,3 +1,5 @@
+import { TimeoutError } from '../failover/errors.ts';
+
 export interface SseEvent {
   event: string | null;
   data: string;
@@ -36,8 +38,6 @@ export async function* readSse(body: ReadableStream<Uint8Array>, idleMs: number)
     await reader.cancel().catch(() => {});
   }
 }
-
-export class TimeoutError extends Error {}
 
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;

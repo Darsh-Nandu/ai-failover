@@ -31,11 +31,26 @@ ever.
 OpenAI clients retry a `429` on their own. That is right for a rate limit, but a used up budget does not come
 back in a few seconds. `402` is not retried, so the app gets the error at once.
 
+## The module and the gateway
+
+[`packages/ai-failover-kit`](../packages/ai-failover-kit) holds everything that is useful without a gateway: the kinds of
+rate limits, their stores, the circuit breaker, trying targets in order, and the translation between providers. The
+gateway adds what needs a service: teams, keys, budgets in the database, the log, metrics and pages.
+
+The gateway imports the source of the module through `#kit` in [`package.json`](../package.json), so there is nothing to
+build first, and both are always tested together.
+
 ## Rate limits
 
 A counter that starts again every minute would allow a double burst: one at the end of a minute, one at the
-start of the next. The gateway keeps the counts of the current and the last minute, and counts the last one
-for the share of it that is still less than 60 seconds ago.
+start of the next. So the default keeps the counts of the current and the last minute, and counts the last one
+for the share of it that is still less than 60 seconds ago. A team can choose another kind in its form, or with
+`rate_type` in the admin API.
+
+The counters are changed in the same transaction as the budget. A request that the budget refuses is therefore not
+counted, and neither is one that only one of the two limits refuses. In the module, the same rules run as JavaScript in
+memory and PostgreSQL, and as a Lua script in Redis. The tests send both the same random requests and compare every
+answer.
 
 Tokens are counted with the estimate first and corrected after the reply.
 
@@ -65,7 +80,7 @@ Everything inside the gateway uses the OpenAI format, because most providers alr
 the body is passed on as it is, including fields the gateway does not know. Only the model name is replaced,
 and usage reporting is turned on for streams.
 
-Anthropic gets its own adapter in [`src/providers/anthropic.ts`](../src/providers/anthropic.ts). To add a
+Anthropic gets its own adapter in [`anthropic.ts`](../packages/ai-failover-kit/src/ai/anthropic.ts). To add a
 provider with another format, write an adapter with the same three functions: `request`, `reply` and
 `chunks`.
 

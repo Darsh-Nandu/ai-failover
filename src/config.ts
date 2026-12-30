@@ -1,22 +1,11 @@
 import { parse } from 'yaml';
 import { z } from 'zod';
-
-/** Default addresses. `custom` is any other server that speaks the OpenAI API. */
-const PRESETS: Record<string, string | undefined> = {
-  openai: 'https://api.openai.com/v1',
-  anthropic: 'https://api.anthropic.com/v1',
-  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
-  groq: 'https://api.groq.com/openai/v1',
-  mistral: 'https://api.mistral.ai/v1',
-  openrouter: 'https://openrouter.ai/api/v1',
-  ollama: 'http://localhost:11434/v1',
-  custom: undefined,
-};
+import { addressOf, PRESETS, type Provider as KitProvider, type ProviderType, type Target as KitTarget } from '#kit/ai/types';
 
 const providerSchema = z.strictObject({
   /** Name shown to people, such as "Google Gemini". */
   label: z.string().optional(),
-  type: z.enum(['openai', 'anthropic', 'gemini', 'groq', 'mistral', 'openrouter', 'ollama', 'custom']),
+  type: z.enum(Object.keys(PRESETS) as [ProviderType, ...ProviderType[]]),
   base_url: z.url().optional(),
   api_key: z.string().optional(),
   headers: z.record(z.string(), z.string()).default({}),
@@ -80,13 +69,11 @@ const configSchema = z.strictObject({
 export type Settings = z.infer<typeof configSchema>['settings'];
 export type Visitors = NonNullable<z.infer<typeof configSchema>['visitors']>;
 
-export interface Provider extends Omit<z.infer<typeof providerSchema>, 'base_url'> {
-  name: string;
-  base_url: string;
+export interface Provider extends KitProvider {
+  label?: string | undefined;
 }
 
-export interface Target extends z.infer<typeof targetSchema> {
-  id: string;
+export interface Target extends KitTarget {
   upstream: Provider;
 }
 
@@ -143,11 +130,9 @@ export function loadConfig(yaml: string, env: Env = {}): Config {
 
   const providers = new Map<string, Provider>();
   for (const [name, p] of Object.entries(parsed.data.providers)) {
-    let base = p.base_url ?? PRESETS[p.type];
-    if (!base) throw new Error(`Invalid gateway config: provider "${name}" needs a base_url`);
-    base = base.replace(/\/+$/, '');
-    if (p.type === 'ollama' && !base.endsWith('/v1')) base += '/v1';
-    providers.set(name, { ...p, name, base_url: base });
+    const base_url = addressOf(p.type, p.base_url);
+    if (!base_url) throw new Error(`Invalid gateway config: provider "${name}" needs a base_url`);
+    providers.set(name, { ...p, name, base_url });
   }
 
   const models = new Map<string, Target[]>();

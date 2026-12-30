@@ -4,5 +4,6 @@
 !tsconfig.json
 !gateway.yaml
 !scripts
+!packages
 !src
 !web

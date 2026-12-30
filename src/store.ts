@@ -5,6 +5,10 @@ import type { Outages } from './outages.ts';
 
 export type Period = 'day' | 'week' | 'month';
 
+/** How requests and tokens per minute are counted. The kinds are explained in the kit. */
+export const RATE_TYPES = ['sliding-window', 'fixed-window', 'sliding-log', 'token-bucket', 'gcra'] as const;
+export type RateType = (typeof RATE_TYPES)[number];
+
 export interface Team {
   id: string;
   name: string;
@@ -12,6 +16,7 @@ export interface Team {
   budgetPeriod: Period;
   rpm: number | null;
   tpm: number | null;
+  rateType: RateType;
   allowedModels: string[] | null;
   disabled: boolean;
   outages: Outages;
@@ -63,6 +68,7 @@ export interface TeamInput {
   budgetPeriod: Period;
   rpm: number | null;
   tpm: number | null;
+  rateType: RateType;
   allowedModels: string[] | null;
   disabled: boolean;
   outages: Outages;
@@ -80,6 +86,7 @@ export const toTeam = (r: Row): Team => ({
   budgetPeriod: r.budget_period,
   rpm: num(r.rpm),
   tpm: num(r.tpm),
+  rateType: r.rate_type,
   allowedModels: r.allowed_models,
   disabled: r.disabled,
   outages: r.outages ?? {},
@@ -113,6 +120,7 @@ const COLUMNS = {
   budgetPeriod: 'budget_period',
   rpm: 'rpm',
   tpm: 'tpm',
+  rateType: 'rate_type',
   allowedModels: 'allowed_models',
   disabled: 'disabled',
   outages: 'outages',
@@ -169,9 +177,9 @@ export function createStore(db: Db, now: () => number) {
 
     async createTeam(input: TeamInput): Promise<Team> {
       const [row] = await db.query<Row>(
-        `INSERT INTO teams (name, budget_nano, budget_period, rpm, tpm, allowed_models, disabled, outages)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) RETURNING *`,
-        [input.name, input.budgetNano, input.budgetPeriod, input.rpm, input.tpm, input.allowedModels, input.disabled, JSON.stringify(input.outages)],
+        `INSERT INTO teams (name, budget_nano, budget_period, rpm, tpm, rate_type, allowed_models, disabled, outages)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb) RETURNING *`,
+        [input.name, input.budgetNano, input.budgetPeriod, input.rpm, input.tpm, input.rateType, input.allowedModels, input.disabled, JSON.stringify(input.outages)],
       );
       return toTeam(row!);
     },
@@ -352,7 +360,7 @@ export function createStore(db: Db, now: () => number) {
     async cleanUp(logDays: number): Promise<void> {
       await db.query('DELETE FROM requests WHERE created_at < $1', [new Date(now() - logDays * DAY)]);
       await db.query('DELETE FROM reservations WHERE expires_at < $1', [new Date(now())]);
-      await db.query('DELETE FROM rate_windows WHERE minute < $1', [Math.floor(now() / 60_000) - 1]);
+      await db.query('DELETE FROM rate_limits WHERE expires_at < $1', [now()]);
       await db.query('DELETE FROM teams WHERE expires_at < $1', [new Date(now())]);
       await db.query('DELETE FROM visitor_days WHERE day < $1::date', [today(now() - logDays * DAY)]);
     },

@@ -1,4 +1,4 @@
-import { UpstreamError } from '../errors.ts';
+import { UpstreamError } from '../failover/errors.ts';
 import { jsonHeaders, type Adapter, type Json } from './types.ts';
 
 /** OpenAI's newer models only know `max_completion_tokens`, while Ollama goes by `max_tokens`. */

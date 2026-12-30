@@ -1,17 +1,21 @@
+import type { Verdict } from '#kit/limits/algorithms';
+import { fixedWindow, gcra, slidingLog, slidingWindow, tokenBucket, type Rule } from '#kit/limits/rules';
+import { postgresStore } from '#kit/stores/postgres';
+import type { Ask } from '#kit/stores/store';
 import type { Visitors } from './config.ts';
 import type { Db, Sql } from './db/index.ts';
 import { GatewayError, type AttemptSummary } from './errors.ts';
 import { nanoToUsd } from './money.ts';
 import { periodStart, today, toTeam, type RequestRow, type Team } from './store.ts';
 
-const MINUTE = 60_000;
 /** A crashed gateway gives its reserved money back after this long. */
-const RESERVATION_MS = 10 * MINUTE;
+const RESERVATION_MS = 10 * 60_000;
 
 export interface Admission {
   id: string;
   team: Team;
-  minute: number;
+  /** When the request was counted. */
+  at: number;
   estimatedTokens: number;
   headers: Record<string, string>;
 }
@@ -26,7 +30,26 @@ export interface FinishedRequest
 const PERIOD = { day: 'today', week: 'this week', month: 'this month' };
 const usd = (nano: number) => `$${nanoToUsd(nano).toFixed(nano < 1e7 && nano > 0 ? 6 : 2)}`;
 
+/** The rules of a team, in the way it wants them to be counted. */
+export function rateRules(team: Pick<Team, 'rpm' | 'tpm' | 'rateType'>): Rule[] {
+  const rule = (unit: 'requests' | 'tokens', limit: number): Rule => {
+    const about = { name: unit, unit, per: '1m' as const };
+    switch (team.rateType) {
+      case 'fixed-window': return fixedWindow({ ...about, limit });
+      case 'sliding-log': return slidingLog({ ...about, limit });
+      case 'token-bucket': return tokenBucket({ ...about, capacity: limit, refill: limit });
+      // Spreads requests evenly. Tokens come in lumps of one request, so they need the room of a whole minute
+      case 'gcra': return gcra({ ...about, limit, burst: unit === 'requests' ? Math.ceil(limit / 10) : limit });
+      default: return slidingWindow({ ...about, limit });
+    }
+  };
+  return [...(team.rpm === null ? [] : [rule('requests', team.rpm)]), ...(team.tpm === null ? [] : [rule('tokens', team.tpm)])];
+}
+
 export function createLimits(db: Db, now: () => number, visitors: Visitors | null = null) {
+  /** The counters of the kit, inside a transaction that is already open. */
+  const counters = (sql: Sql) => postgresStore({ transaction: (run) => run((text, params) => sql.query(text, params)) }, { now });
+
   /**
    * Checks rate limits and budget, and reserves what the request may cost.
    * The row lock on the team makes this one step at a time, across all gateways that share the database,
@@ -37,66 +60,44 @@ export function createLimits(db: Db, now: () => number, visitors: Visitors | nul
       const [row] = await sql.query<Record<string, unknown>>('SELECT * FROM teams WHERE id = $1 FOR UPDATE', [teamId]);
       if (!row) throw new GatewayError(401, 'authentication_error', 'invalid_api_key', 'This API key is not valid.');
       const team = toTeam(row);
-      const at = now();
-      const minute = Math.floor(at / MINUTE);
-      const headers = await checkRate(sql, team, at, minute, estimate.tokens);
+      const { headers, at } = await checkRate(sql, team, id, estimate.tokens);
       await checkBudget(sql, team, at, estimate.costNano);
       if (team.visitor !== null) await countVisitor(sql, team.visitor, at);
 
       await sql.query('INSERT INTO reservations (id, team_id, cost_nano, expires_at) VALUES ($1, $2, $3, $4)', [
         id, team.id, estimate.costNano, new Date(at + RESERVATION_MS),
       ]);
-      await sql.query(
-        `INSERT INTO rate_windows (team_id, minute, requests, tokens) VALUES ($1, $2, 1, $3)
-         ON CONFLICT (team_id, minute) DO UPDATE
-         SET requests = rate_windows.requests + 1, tokens = rate_windows.tokens + EXCLUDED.tokens`,
-        [team.id, minute, estimate.tokens],
-      );
-      return { id, team, minute, estimatedTokens: estimate.tokens, headers };
+      return { id, team, at, estimatedTokens: estimate.tokens, headers };
     });
   }
 
-  /**
-   * Sliding window: the last minute counts for the share of it that still lies within 60 seconds.
-   * This avoids the double burst that a counter reset every minute would allow.
-   */
-  async function checkRate(sql: Sql, team: Team, at: number, minute: number, tokens: number) {
-    if (team.rpm === null && team.tpm === null) return {};
-    const rows = await sql.query<{ minute: unknown; requests: number; tokens: unknown }>(
-      'SELECT minute, requests, tokens FROM rate_windows WHERE team_id = $1 AND minute >= $2',
-      [team.id, minute - 1],
-    );
-    const elapsed = (at % MINUTE) / MINUTE;
-    let usedRequests = 0;
-    let usedTokens = 0;
-    for (const r of rows) {
-      const weight = Number(r.minute) === minute ? 1 : 1 - elapsed;
-      usedRequests += r.requests * weight;
-      usedTokens += Number(r.tokens) * weight;
-    }
-
+  /** Requests and tokens per minute, counted by the kit in the way the team has chosen. */
+  async function checkRate(sql: Sql, team: Team, id: string, tokens: number) {
+    const asks = rateRules(team).map((rule): Ask => ({ key: `${team.id}:${rule.type}:${rule.name}`, rule, cost: rule.unit === 'tokens' ? tokens : 1, id }));
+    if (asks.length === 0) return { headers: {}, at: now() };
+    const { at, verdicts } = await counters(sql).take(asks, false);
     const headers: Record<string, string> = {};
-    const check = (what: 'requests' | 'tokens', limit: number | null, used: number, wanted: number) => {
-      if (limit === null) return;
-      headers[`x-ratelimit-limit-${what}`] = String(limit);
-      if (used + wanted > limit) {
-        headers[`x-ratelimit-remaining-${what}`] = String(Math.max(0, Math.floor(limit - used)));
-        const tooBig = wanted > limit;
-        throw new GatewayError(
-          429,
-          'rate_limit_error',
-          what === 'requests' ? 'requests_per_minute' : 'tokens_per_minute',
-          tooBig
-            ? `This request may use ${wanted} tokens, more than team "${team.name}" may use in a minute (${limit}). Send less text or set a lower max_tokens.`
-            : `Team "${team.name}" reached its limit of ${limit} ${what} per minute.`,
-          { headers: { ...headers, 'retry-after': String(Math.max(1, Math.ceil((MINUTE - (at % MINUTE)) / 1000))) } },
-        );
-      }
-      headers[`x-ratelimit-remaining-${what}`] = String(Math.floor(limit - used - wanted));
-    };
-    check('requests', team.rpm, usedRequests, 1);
-    check('tokens', team.tpm, usedTokens, tokens);
-    return headers;
+    const refused: { ask: Ask; verdict: Verdict }[] = [];
+    asks.forEach((ask, i) => {
+      const verdict = verdicts[i]!;
+      headers[`x-ratelimit-limit-${ask.rule.unit}`] = String(ask.rule.unit === 'tokens' ? team.tpm : team.rpm);
+      headers[`x-ratelimit-remaining-${ask.rule.unit}`] = String(Math.floor(verdict.remaining + 1e-6));
+      if (!verdict.allowed) refused.push({ ask, verdict });
+    });
+    if (refused.length > 0) {
+      const { ask: { rule, cost }, verdict } = refused.sort((a, b) => (b.verdict.retryAfterMs ?? Infinity) - (a.verdict.retryAfterMs ?? Infinity))[0]!;
+      const never = verdict.retryAfterMs === null;
+      throw new GatewayError(
+        429,
+        'rate_limit_error',
+        rule.unit === 'requests' ? 'requests_per_minute' : 'tokens_per_minute',
+        never
+          ? `This request may use ${cost} tokens, more than team "${team.name}" may use in a minute (${team.tpm}). Send less text or set a lower max_tokens.`
+          : `Team "${team.name}" reached its limit of ${rule.unit === 'tokens' ? team.tpm : team.rpm} ${rule.unit} per minute.`,
+        { headers: { ...headers, 'retry-after': String(never ? 60 : Math.max(1, Math.ceil(verdict.retryAfterMs! / 1000))) } },
+      );
+    }
+    return { headers, at };
   }
 
   async function checkBudget(sql: Sql, team: Team, at: number, wanted: number) {
@@ -148,9 +149,12 @@ export function createLimits(db: Db, now: () => number, visitors: Visitors | nul
       // Same lock order as admit(), so the two cannot block each other
       await sql.query('SELECT 1 FROM teams WHERE id = $1 FOR UPDATE', [admission.team.id]);
       await sql.query('DELETE FROM reservations WHERE id = $1', [admission.id]);
-      await sql.query('UPDATE rate_windows SET tokens = GREATEST(0, tokens + $3::bigint) WHERE team_id = $1 AND minute = $2', [
-        admission.team.id, admission.minute, done.inputTokens + done.outputTokens - admission.estimatedTokens,
-      ]);
+      const { team, id, estimatedTokens } = admission;
+      const delta = done.inputTokens + done.outputTokens - estimatedTokens;
+      const rules = rateRules(team).filter((rule) => rule.unit === 'tokens');
+      if (delta !== 0 && rules.length > 0) {
+        await counters(sql).amend(rules.map((rule) => ({ key: `${team.id}:${rule.type}:${rule.name}`, rule, id, at: admission.at, delta })));
+      }
       if (done.provider) {
         await sql.query(
           `INSERT INTO usage_days (team_id, day, model, provider, requests, input_tokens, output_tokens, cost_nano)

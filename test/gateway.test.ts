@@ -271,11 +271,33 @@ test('requests per minute are limited over a sliding window', async () => {
   for (let i = 0; i < 3; i++) await g.chat(t.key);
   const blocked = await g.chat(t.key);
   assert.equal(blocked.status, 429);
-  assert.equal(blocked.headers.get('retry-after'), '30');
-  g.clock.now += 31_000; // one second into the next minute, the old one still counts almost fully
+  assert.equal(blocked.headers.get('retry-after'), '45');
+  g.clock.now += 44_000; // into the next minute, where the old one still counts for the most part
   assert.equal((await g.chat(t.key)).status, 429);
-  g.clock.now += 45_000;
+  g.clock.now += 1000;
   assert.equal((await g.chat(t.key)).status, 200);
+});
+
+test('a team can choose how its limit is counted', async () => {
+  const g = await setup(db);
+  /** Sends twelve requests at once, waits, and sends twelve more. */
+  const passed = async (rate_type: string, ms: number) => {
+    const t = await g.team({ rpm: 10, tpm: 100_000, rate_type });
+    const round = async () => {
+      let ok = 0;
+      for (let i = 0; i < 12; i++) if ((await g.chat(t.key)).status === 200) ok++;
+      return ok;
+    };
+    const first = await round();
+    g.clock.now += ms;
+    return [first, await round()];
+  };
+  assert.deepEqual(await passed('fixed-window', 60_000), [10, 10]);
+  assert.deepEqual(await passed('sliding-window', 30_000), [10, 0]);
+  assert.deepEqual(await passed('sliding-log', 59_000), [10, 0]);
+  assert.deepEqual(await passed('token-bucket', 30_000), [10, 5]);
+  assert.deepEqual(await passed('gcra', 6000), [1, 1]);
+  assert.equal((await g.admin('POST', '/teams', { name: 'odd', rate_type: 'magic' })).status, 400);
 });
 
 test('tokens per minute count what was really used', async () => {

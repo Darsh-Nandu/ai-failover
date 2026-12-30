@@ -1,14 +1,16 @@
 import { context, propagation, SpanKind, SpanStatusCode, trace, type Span } from '@opentelemetry/api';
 import { z } from 'zod';
+import type { Fetch } from '#kit/ai/call';
+import { relay } from '#kit/ai/relay';
+import { readUsage, type Json, type Kind } from '#kit/ai/types';
+import { costNano, estimateInput, textTokens, type Usage } from '#kit/ai/usage';
 import type { Auth } from './auth.ts';
 import type { Config, Target } from './config.ts';
 import { GatewayError, badRequest, type AttemptSummary } from './errors.ts';
 import { askInOrder, FailoverError, type Answer, type FailoverDeps } from './failover.ts';
 import type { Admission, FinishedRequest, Limits } from './limits.ts';
-import { costNano, estimateInput, nanoToUsd, textTokens, type Usage } from './money.ts';
+import { nanoToUsd } from './money.ts';
 import { createThrottle } from './network.ts';
-import type { Fetch } from './providers/call.ts';
-import { readUsage, type Json, type Kind } from './providers/types.ts';
 import type { Team } from './store.ts';
 import { tracer } from './telemetry.ts';
 
@@ -242,6 +244,7 @@ export function createProxy(deps: ProxyDeps) {
     const stream = relay(reply.first, reply.rest, {
       wantsUsage: Boolean(body.stream_options?.include_usage),
       stop: () => aborter.abort(),
+      cut: () => new GatewayError(502, 'provider_error', 'stream_cut', 'The provider stopped in the middle of the reply.'),
       onEnd: async (end) => {
         slot.release();
         const usage = end.usage ?? { ...NO_USAGE, input: guess.input, output: textTokens(end.text), estimated: true };
@@ -290,75 +293,4 @@ export function createProxy(deps: ProxyDeps) {
   }
 
   return { handle, listModels };
-}
-
-interface StreamEnd {
-  outcome: 'ok' | 'failed' | 'cancelled';
-  reason: string | null;
-  usage: Usage | null;
-  text: string;
-}
-
-/** Passes chunks to the caller and notes usage on the way. `onEnd` runs exactly once. */
-function relay(
-  first: Json,
-  rest: AsyncGenerator<Json>,
-  opts: { wantsUsage: boolean; stop: () => void; onEnd: (end: StreamEnd) => Promise<void> },
-): ReadableStream<Uint8Array> {
-  const encoder = new TextEncoder();
-  let usage: Usage | null = null;
-  let text = '';
-  let ended = false;
-  const end = async (outcome: StreamEnd['outcome'], reason: string | null) => {
-    if (ended) return;
-    ended = true;
-    await opts.onEnd({ outcome, reason, usage, text });
-  };
-
-  /** Returns the line to send, or null for a usage chunk the caller did not ask for. */
-  const take = (chunk: Json): Uint8Array | null => {
-    usage = readUsage(chunk) ?? usage;
-    for (const { delta } of chunk.choices ?? []) {
-      text += delta?.content ?? '';
-      text += delta?.reasoning ?? delta?.reasoning_content ?? '';
-      for (const t of delta?.tool_calls ?? []) text += t.function?.arguments ?? '';
-    }
-    if (chunk.choices?.length === 0 && chunk.usage && !opts.wantsUsage) return null;
-    return encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`);
-  };
-
-  let pending: Json | null = first;
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        while (true) {
-          let chunk = pending;
-          pending = null;
-          if (!chunk) {
-            const next = await rest.next();
-            if (next.done) {
-              await end('ok', null);
-              controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-              controller.close();
-              return;
-            }
-            chunk = next.value;
-          }
-          const line = take(chunk);
-          if (line) return controller.enqueue(line);
-        }
-      } catch {
-        if (ended) return; // the caller left
-        // Part of the reply is already with the caller, so it is too late to switch provider
-        await end('failed', 'stream_cut');
-        const error = new GatewayError(502, 'provider_error', 'stream_cut', 'The provider stopped in the middle of the reply.');
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(error)}\n\n`));
-        controller.close();
-      }
-    },
-    async cancel() {
-      opts.stop();
-      await end('cancelled', 'client_closed');
-    },
-  });
 }

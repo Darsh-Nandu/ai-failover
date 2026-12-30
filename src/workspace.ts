@@ -1,11 +1,11 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
+import { networkOf } from '#kit/web/address';
 import type { AdminDeps } from './admin.ts';
 import type { Auth } from './auth.ts';
 import { GatewayError } from './errors.ts';
 import { usdToNano } from './money.ts';
-import { networkOf } from './network.ts';
-import { sha256, today, type TeamInput } from './store.ts';
+import { RATE_TYPES, sha256, today, type TeamInput } from './store.ts';
 import { check, modelsJson, outagesSchema, readJson, requestJson, requestQuery, statsJson, statsQuery, teamStatusJson } from './views.ts';
 
 /**
@@ -57,6 +57,8 @@ export function createWorkspace(deps: AdminDeps & { auth: Auth }) {
     outages: outagesSchema(config).optional(),
     budget_usd: z.number().min(0).max(rules?.budget_usd ?? 0).optional(),
     rpm: z.number().int().min(1).max(rules?.rpm ?? 1).optional(),
+    // Another kind starts counting at zero. What a visitor may ask in a day stays the same
+    rate_type: z.enum(RATE_TYPES).optional(),
   });
   const onlyVisitors = (visitor: string | null) => {
     if (visitor === null) throw new GatewayError(403, 'permission_error', 'read_only', 'A gateway key can only read. Use the admin key to change a team.');
@@ -72,11 +74,12 @@ export function createWorkspace(deps: AdminDeps & { auth: Auth }) {
   app.patch('/team', async (c) => {
     const { team } = await auth(c.req.raw);
     onlyVisitors(team.visitor);
-    const { outages, budget_usd, rpm } = check(changes, await readJson(c));
+    const { outages, budget_usd, rpm, rate_type } = check(changes, await readJson(c));
     const input: Partial<TeamInput> = {
       ...(outages && { outages }),
       ...(budget_usd !== undefined && { budgetNano: usdToNano(budget_usd) }),
       ...(rpm !== undefined && { rpm }),
+      ...(rate_type && { rateType: rate_type }),
     };
     await store.updateTeam(team.id, input);
     if (outages) health.forget(team.id);

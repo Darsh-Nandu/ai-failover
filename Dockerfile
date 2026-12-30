@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY tsconfig.json ./
 COPY scripts ./scripts
+COPY packages ./packages
 COPY src ./src
 COPY web ./web
 RUN node scripts/build.ts web server

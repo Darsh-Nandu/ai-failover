@@ -1,4 +1,4 @@
-import { UpstreamError } from './errors.ts';
+import { UpstreamError } from '#kit/failover/errors';
 
 /** Ways a provider can pretend to fail, and what a real one would send. */
 export const OUTAGES = {

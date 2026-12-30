@@ -20,6 +20,10 @@ jobs:
           POSTGRES_PASSWORD: test
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 20
 
     steps:
       - name: Checkout
@@ -41,6 +45,48 @@ jobs:
         run: node --test --test-concurrency=1 test/gateway.test.ts test/visitors.test.ts
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+
+      - name: Run the module tests with Redis and PostgreSQL servers
+        run: node --test packages/*/test/*.test.ts
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+          TEST_REDIS_URL: redis://localhost:6379
+
+      - name: Pack the module
+        run: npm pack ./packages/ai-failover-kit
+
+      - name: Keep the packed module
+        uses: actions/upload-artifact@v7
+        with:
+          name: ai-failover-kit
+          path: ai-failover-kit-*.tgz
+
+  module:
+    name: Install the Module on Node.js ${{ matrix.node }}
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Get the packed module
+        uses: actions/download-artifact@v8
+        with:
+          name: ai-failover-kit
+          path: packed
+
+      - name: Install it in an empty project and use it
+        run: |
+          mkdir ../fresh && cp packages/ai-failover-kit/test/installed.mjs ../fresh && mv packed ../fresh
+          cd ../fresh && npm init --yes >/dev/null && npm install ./packed/*.tgz && node installed.mjs
 
   stack:
     name: Start the Docker Stack

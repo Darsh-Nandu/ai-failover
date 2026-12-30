@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { loadConfig, type Target } from '../src/config.ts';
-import { UnsupportedError } from '../src/errors.ts';
-import { costNano, estimateInput, textTokens } from '../src/money.ts';
-import { anthropicAdapter } from '../src/providers/anthropic.ts';
-import { openaiAdapter } from '../src/providers/openai.ts';
-import { readSse } from '../src/providers/sse.ts';
+import { anthropicAdapter } from '#kit/ai/anthropic';
+import { openaiAdapter } from '#kit/ai/openai';
+import { readSse } from '#kit/ai/sse';
+import { costNano, estimateInput, textTokens } from '#kit/ai/usage';
+import { UnsupportedError } from '#kit/failover/errors';
 import { periodStart } from '../src/store.ts';
 
 // ---------------------------------------------------------------- config
