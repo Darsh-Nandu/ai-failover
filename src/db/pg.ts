@@ -1,8 +1,8 @@
 import pg from 'pg';
 import type { Db, Sql } from './index.ts';
 
-export function openPostgres(connectionString: string, onError: (err: Error) => void): Db {
-  const pool = new pg.Pool({ connectionString, max: 20, connectionTimeoutMillis: 5000 });
+export function openPostgres(connectionString: string, onError: (err: Error) => void, max = 20): Db {
+  const pool = new pg.Pool({ connectionString, max, connectionTimeoutMillis: 5000, statement_timeout: 15_000 });
   pool.on('error', onError); // an idle connection dropped, the pool replaces it
 
   const wrap = (client: pg.Pool | pg.PoolClient): Sql => ({

@@ -7,6 +7,8 @@ export interface AttemptSummary {
   /** Why it failed or was skipped, such as `rate_limited` or `circuit_open`. */
   reason?: string;
   ms: number;
+  /** True when the failure was only practised, and the provider was never asked. */
+  practice?: true;
 }
 
 /** An error the gateway returns to its caller, in the shape OpenAI clients expect. */

@@ -14,6 +14,8 @@ const PRESETS: Record<string, string | undefined> = {
 };
 
 const providerSchema = z.strictObject({
+  /** Name shown to people, such as "Google Gemini". */
+  label: z.string().optional(),
   type: z.enum(['openai', 'anthropic', 'gemini', 'groq', 'mistral', 'openrouter', 'ollama', 'custom']),
   base_url: z.url().optional(),
   api_key: z.string().optional(),
@@ -27,6 +29,7 @@ const providerSchema = z.strictObject({
 });
 
 const price = z.number().min(0).default(0);
+const count = z.number().int().positive();
 
 const targetSchema = z.strictObject({
   provider: z.string(),
@@ -35,6 +38,8 @@ const targetSchema = z.strictObject({
   input_price: price,
   output_price: price,
   cached_input_price: z.number().min(0).optional(),
+  /** Extra fields for this model, such as `reasoning_effort: low`. They win over what the app sent. */
+  params: z.record(z.string(), z.any()).optional(),
 });
 
 const configSchema = z.strictObject({
@@ -46,13 +51,34 @@ const configSchema = z.strictObject({
       /** Reply length assumed when a request sets no limit of its own. */
       default_max_tokens: z.number().int().positive().default(8192),
       request_log_days: z.number().int().positive().default(30),
+      /** Requests running at the same time, for all teams together. More are asked to come back in a second. */
+      max_parallel: z.number().int().positive().default(500),
+      max_body_mb: z.number().positive().max(100).default(32),
     })
     .prefault({}),
+  /** Lets anyone open a small workspace of their own without an account. Left out, nobody can. */
+  visitors: z
+    .strictObject({
+      hours: z.number().int().positive().max(720).default(24),
+      models: z.array(z.string()).min(1).optional(),
+      /** One address counts as one visitor. */
+      requests_per_day: count.default(40),
+      workspaces_per_day: count.default(5),
+      /** All visitors together, so that strangers cannot use up the provider keys. */
+      total_requests_per_day: count.default(400),
+      max_tokens: count.default(400),
+      max_parallel: count.default(3),
+      budget_usd: z.number().positive().default(0.02),
+      rpm: count.default(12),
+      tpm: count.default(10_000),
+    })
+    .optional(),
   providers: z.record(z.string().regex(/^[\w-]+$/), providerSchema),
   models: z.record(z.string(), z.strictObject({ targets: z.array(targetSchema).min(1) })),
 });
 
 export type Settings = z.infer<typeof configSchema>['settings'];
+export type Visitors = NonNullable<z.infer<typeof configSchema>['visitors']>;
 
 export interface Provider extends Omit<z.infer<typeof providerSchema>, 'base_url'> {
   name: string;
@@ -68,6 +94,7 @@ export interface Config {
   settings: Settings;
   providers: Map<string, Provider>;
   models: Map<string, Target[]>;
+  visitors: Visitors | null;
   warnings: string[];
 }
 
@@ -137,5 +164,10 @@ export function loadConfig(yaml: string, env: Env = {}): Config {
     else warnings.push(`Model "${alias}" is off: none of its providers are available`);
   }
 
-  return { settings: parsed.data.settings, providers, models, warnings };
+  const visitors = parsed.data.visitors ?? null;
+  for (const model of visitors?.models ?? []) {
+    if (!(model in parsed.data.models)) throw new Error(`Invalid gateway config: visitors may use unknown model "${model}"`);
+  }
+
+  return { settings: parsed.data.settings, providers, models, visitors, warnings };
 }

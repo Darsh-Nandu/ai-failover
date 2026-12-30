@@ -37,7 +37,7 @@ export async function callProvider(target: Target, call: Call): Promise<Upstream
     const response = await call.fetch(request.url, {
       method: 'POST',
       headers: request.headers,
-      body: JSON.stringify(request.body),
+      body: JSON.stringify({ ...request.body, ...target.params }),
       signal: AbortSignal.any([call.signal, timeout.signal]),
       redirect: 'error', // a redirect could carry the API key to another host
     });

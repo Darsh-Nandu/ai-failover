@@ -82,4 +82,20 @@ export const migrations: string[][] = [
     `CREATE INDEX requests_created ON requests (created_at DESC)`,
     `CREATE INDEX requests_team_created ON requests (team_id, created_at DESC)`,
   ],
+  [
+    // Providers that pretend to be down for this team only, such as {"groq": "down"}
+    `ALTER TABLE teams ADD COLUMN outages jsonb NOT NULL DEFAULT '{}'`,
+
+    // Workspaces of visitors. `visitor` is a hash of the network they came from, new every day
+    `ALTER TABLE teams ADD COLUMN visitor text`,
+    `ALTER TABLE teams ADD COLUMN expires_at timestamptz`,
+    `CREATE INDEX teams_expires ON teams (expires_at) WHERE expires_at IS NOT NULL`,
+    `CREATE TABLE visitor_days (
+      day date NOT NULL,
+      visitor text NOT NULL,
+      workspaces int NOT NULL DEFAULT 0,
+      requests int NOT NULL DEFAULT 0,
+      PRIMARY KEY (day, visitor)
+    )`,
+  ],
 ];

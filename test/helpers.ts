@@ -4,6 +4,7 @@ import { migrate, type Db } from '../src/db/index.ts';
 import { openPostgres } from '../src/db/pg.ts';
 import { wrapPglite } from '../src/db/pglite.ts';
 import { createGateway } from '../src/gateway.ts';
+import type { RequestLine } from '../src/proxy.ts';
 
 export const ADMIN_KEY = 'test-admin-key';
 
@@ -81,16 +82,19 @@ export const textChunk = (content: string, finish_reason: string | null = null) 
 export const usageChunk = { id: 'x', object: 'chat.completion.chunk', choices: [], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } };
 
 export async function setup(db: Db, handlers: Record<string, Handler> = {}, yaml = CONFIG) {
-  await db.query('TRUNCATE teams, api_keys, rate_windows, reservations, usage_days, requests');
+  await db.query('TRUNCATE teams, api_keys, rate_windows, reservations, usage_days, requests, visitor_days');
   const clock = { now: Date.parse('2026-12-27T10:00:30Z') };
   const sent: Sent[] = [];
   const errors: unknown[] = [];
+  const lines: RequestLine[] = [];
   const { app, store } = createGateway({
     db,
     config: loadConfig(yaml),
     adminKey: ADMIN_KEY,
     now: () => clock.now,
     log: (_message, err) => errors.push(err),
+    onRequest: (line) => lines.push(line),
+    address: (c) => c.req.header('x-test-address') ?? '203.0.113.7',
     fetch: async (url, init) => {
       const s: Sent = { host: new URL(url).hostname, url, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) };
       sent.push(s);
@@ -124,9 +128,18 @@ export async function setup(db: Db, handlers: Record<string, Handler> = {}, yaml
     return request('POST', '/v1/chat/completions', key, { model: 'main', messages: [{ role: 'user', content: 'hi' }], max_tokens: 100, ...body }, extra);
   };
   const lastLog = async () => (await admin('GET', '/requests?limit=1')).body.requests[0];
+  /** Opens a workspace the way the start page does. */
+  const visit = async (address = '203.0.113.7') => {
+    const res = await request('POST', '/visitors', null, undefined, { headers: { 'x-test-address': address } });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const mine = async (method: string, path: string, key: string, body?: unknown) => {
+    const res = await request(method, `/team${path}`, key, body);
+    return { status: res.status, body: res.status === 204 ? null : ((await res.json()) as any) };
+  };
   const spent = async (id: string) => (await admin('GET', '/teams')).body.teams.find((t: { id: string }) => t.id === id);
 
-  return { app, store, clock, sent, errors, request, admin, team, chat, lastLog, spent };
+  return { app, store, clock, sent, errors, lines, visit, mine, request, admin, team, chat, lastLog, spent };
 }
 
 /** Reads a streamed reply into its JSON events. */

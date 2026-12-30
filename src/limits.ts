@@ -1,7 +1,8 @@
+import type { Visitors } from './config.ts';
 import type { Db, Sql } from './db/index.ts';
 import { GatewayError, type AttemptSummary } from './errors.ts';
 import { nanoToUsd } from './money.ts';
-import { periodStart, toTeam, type RequestRow, type Team } from './store.ts';
+import { periodStart, today, toTeam, type RequestRow, type Team } from './store.ts';
 
 const MINUTE = 60_000;
 /** A crashed gateway gives its reserved money back after this long. */
@@ -25,13 +26,13 @@ export interface FinishedRequest
 const PERIOD = { day: 'today', week: 'this week', month: 'this month' };
 const usd = (nano: number) => `$${nanoToUsd(nano).toFixed(nano < 1e7 && nano > 0 ? 6 : 2)}`;
 
-export function createLimits(db: Db, now: () => number) {
+export function createLimits(db: Db, now: () => number, visitors: Visitors | null = null) {
   /**
    * Checks rate limits and budget, and reserves what the request may cost.
    * The row lock on the team makes this one step at a time, across all gateways that share the database,
    * so parallel requests cannot spend the same dollar twice.
    */
-  async function admit(teamId: string, estimate: { tokens: number; costNano: number }): Promise<Admission> {
+  async function admit(teamId: string, id: string, estimate: { tokens: number; costNano: number }): Promise<Admission> {
     return db.transaction(async (sql) => {
       const [row] = await sql.query<Record<string, unknown>>('SELECT * FROM teams WHERE id = $1 FOR UPDATE', [teamId]);
       if (!row) throw new GatewayError(401, 'authentication_error', 'invalid_api_key', 'This API key is not valid.');
@@ -40,8 +41,8 @@ export function createLimits(db: Db, now: () => number) {
       const minute = Math.floor(at / MINUTE);
       const headers = await checkRate(sql, team, at, minute, estimate.tokens);
       await checkBudget(sql, team, at, estimate.costNano);
+      if (team.visitor !== null) await countVisitor(sql, team.visitor, at);
 
-      const id = crypto.randomUUID();
       await sql.query('INSERT INTO reservations (id, team_id, cost_nano, expires_at) VALUES ($1, $2, $3, $4)', [
         id, team.id, estimate.costNano, new Date(at + RESERVATION_MS),
       ]);
@@ -121,6 +122,25 @@ export function createLimits(db: Db, now: () => number) {
     }
   }
 
+  /** Counts a request of a visitor. When it is refused, the transaction takes the count back. */
+  async function countVisitor(sql: Sql, visitor: string, at: number) {
+    if (!visitors) throw new GatewayError(403, 'permission_error', 'visitors_off', 'This gateway no longer takes visitors.');
+    const used = (message: string) => new GatewayError(402, 'insufficient_quota', 'free_requests_used', message);
+    const [mine] = await sql.query<{ requests: number }>(
+      `INSERT INTO visitor_days (day, visitor, requests) VALUES ($1::date, $2, 1)
+       ON CONFLICT (day, visitor) DO UPDATE SET requests = visitor_days.requests + 1 RETURNING requests`,
+      [today(at), visitor],
+    );
+    if (mine!.requests > visitors.requests_per_day) {
+      throw used(`You have used your ${visitors.requests_per_day} free requests for today. They start again at midnight UTC.`);
+    }
+    // Parallel visitors do not see each other's last request, so this can end a few requests late
+    const [all] = await sql.query<{ requests: unknown }>('SELECT sum(requests) AS requests FROM visitor_days WHERE day = $1::date', [today(at)]);
+    if (Number(all!.requests) > visitors.total_requests_per_day) {
+      throw used('All free requests for today are used up, by everyone together. They start again at midnight UTC.');
+    }
+  }
+
   /** Replaces the reservation with the real cost and writes the request to the log. */
   async function settle(admission: Admission, done: FinishedRequest): Promise<void> {
     const at = new Date(now());
@@ -170,7 +190,7 @@ export function createLimits(db: Db, now: () => number) {
     admit,
     settle,
     /** Logs a request that was turned away before it reached a provider. */
-    logBlocked: (teamId: string, done: FinishedRequest) => insertRequest(db, crypto.randomUUID(), teamId, done),
+    logBlocked: (teamId: string, id: string, done: FinishedRequest) => insertRequest(db, id, teamId, done),
   };
 }
 

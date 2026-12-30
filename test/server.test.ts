@@ -184,6 +184,15 @@ test('the dashboard is served with a strict content policy', async () => {
   const res = await fetch(url);
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-security-policy')!, /default-src 'self'/);
+  assert.equal(res.headers.get('cache-control'), 'no-cache');
+  // Every file of the page exists, and browsers may keep it because a change gives it a new name
+  const files = [...(await res.text()).matchAll(/(?:src|href)="(assets\/[^"]+)"/g)].map((m) => m[1]);
+  assert.equal(files.length, 4);
+  for (const file of files) {
+    const asset = await fetch(`${url}/${file}`);
+    assert.equal(asset.status, 200);
+    assert.match(asset.headers.get('cache-control')!, /immutable/);
+  }
   assert.equal((await fetch(`${url}/..%2fpackage.json`)).status, 404);
 });
 

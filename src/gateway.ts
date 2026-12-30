@@ -1,6 +1,7 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { createAdmin } from './admin.ts';
+import { createAuth } from './auth.ts';
 import type { Config } from './config.ts';
 import type { Db } from './db/index.ts';
 import { GatewayError } from './errors.ts';
@@ -8,11 +9,10 @@ import { createHealth } from './health.ts';
 import { createLimits } from './limits.ts';
 import { nanoToUsd } from './money.ts';
 import type { Fetch } from './providers/call.ts';
-import { createProxy } from './proxy.ts';
+import { createProxy, type RequestLine } from './proxy.ts';
 import { createStore } from './store.ts';
+import { createWorkspace } from './workspace.ts';
 import { createMetrics } from './telemetry.ts';
-
-const MAX_BODY = 32 * 1024 * 1024;
 
 export interface GatewayOptions {
   db: Db;
@@ -21,6 +21,10 @@ export interface GatewayOptions {
   fetch?: Fetch;
   now?: () => number;
   log?: (message: string, error: unknown) => void;
+  /** Called once for every finished request. */
+  onRequest?: (line: RequestLine) => void;
+  /** The address a request came from. It only counts attempts and visitors, and is never stored. */
+  address?: (c: Context) => string;
 }
 
 /**
@@ -34,9 +38,12 @@ export function createGateway(options: GatewayOptions) {
   const store = createStore(db, now);
   const health = createHealth(config.settings, now);
   const metrics = createMetrics();
+  const auth = createAuth(store, now);
+  const address = options.address ?? (() => 'local');
   const proxy = createProxy({
-    config, store, health, metrics, now, log,
-    limits: createLimits(db, now),
+    config, auth, health, metrics, now, log,
+    limits: createLimits(db, now, config.visitors),
+    onRequest: options.onRequest,
     fetch: options.fetch ?? ((url, init) => fetch(url, init)),
   });
 
@@ -54,9 +61,9 @@ export function createGateway(options: GatewayOptions) {
 
   const app = new Hono();
   app.use('/v1/*', bodyLimit({
-    maxSize: MAX_BODY,
+    maxSize: config.settings.max_body_mb * 1024 * 1024,
     onError: () => {
-      throw new GatewayError(413, 'invalid_request_error', 'request_too_large', 'The request is larger than 32 MB.');
+      throw new GatewayError(413, 'invalid_request_error', 'request_too_large', `The request is larger than ${config.settings.max_body_mb} MB.`);
     },
   }));
   app.post('/v1/chat/completions', (c) => proxy.handle('chat', c.req.raw));
@@ -70,7 +77,9 @@ export function createGateway(options: GatewayOptions) {
       return c.json({ status: 'unavailable', database: db.kind }, 503);
     }
   });
-  app.route('/admin', createAdmin({ adminKey, config, store, health }));
+  for (const path of ['/admin/*', '/team/*', '/visitors']) app.use(path, bodyLimit({ maxSize: 64 * 1024 }));
+  app.route('/admin', createAdmin({ adminKey, config, store, health, now, address }));
+  app.route('/', createWorkspace({ adminKey, config, store, health, auth, now, address }));
 
   const reply = (err: GatewayError) => Response.json(err, { status: err.status, headers: err.headers });
   app.notFound(() => reply(new GatewayError(404, 'invalid_request_error', 'not_found', 'This path does not exist.')));

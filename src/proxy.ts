@@ -1,13 +1,15 @@
 import { context, propagation, SpanKind, SpanStatusCode, trace, type Span } from '@opentelemetry/api';
 import { z } from 'zod';
+import type { Auth } from './auth.ts';
 import type { Config, Target } from './config.ts';
 import { GatewayError, badRequest, type AttemptSummary } from './errors.ts';
 import { askInOrder, FailoverError, type Answer, type FailoverDeps } from './failover.ts';
 import type { Admission, FinishedRequest, Limits } from './limits.ts';
 import { costNano, estimateInput, nanoToUsd, textTokens, type Usage } from './money.ts';
+import { createThrottle } from './network.ts';
 import type { Fetch } from './providers/call.ts';
 import { readUsage, type Json, type Kind } from './providers/types.ts';
-import type { Store, Team } from './store.ts';
+import type { Team } from './store.ts';
 import { tracer } from './telemetry.ts';
 
 const limit = z.number().int().positive().nullish();
@@ -29,23 +31,63 @@ const schemas = {
 
 export interface ProxyDeps extends FailoverDeps {
   config: Config;
-  store: Store;
+  auth: Auth;
   limits: Limits;
   fetch: Fetch;
   log: (message: string, error: unknown) => void;
+  onRequest?: (line: RequestLine) => void;
 }
+
+/** One finished request, for the server log. It holds no address and no text. */
+export interface RequestLine {
+  id: string;
+  team: string;
+  model: string;
+  outcome: FinishedRequest['outcome'];
+  status: number;
+  reason: string | null;
+  provider: string | null;
+  tried: string[];
+  tokens: number;
+  cost_usd: number;
+  ms: number;
+}
+
+/** Visitors share one name in metrics and logs, because each new label costs memory for ever. */
+const labelOf = (team: Team) => (team.visitor === null ? team.name : 'visitors');
+
+/** Refused requests of one visitor that are logged per hour. More would only fill the disk. */
+const BLOCKED_LOGGED = 100;
 
 const NO_USAGE: Usage = { input: 0, output: 0, cached: 0, estimated: false };
 
 export function createProxy(deps: ProxyDeps) {
-  const { config, store, limits, metrics, now } = deps;
+  const { config, auth, limits, metrics, now } = deps;
+  const { visitors } = config;
+  const blocked = createThrottle(BLOCKED_LOGGED, 3_600_000, now);
+  const running = new Map<string, number>();
+  let total = 0;
 
-  async function authenticate(request: Request) {
-    const secret = /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
-    const found = secret ? await store.findKey(secret) : null;
-    if (!found) throw new GatewayError(401, 'authentication_error', 'invalid_api_key', 'Send a valid gateway key as "Authorization: Bearer gw_...".');
-    if (found.team.disabled) throw new GatewayError(403, 'permission_error', 'team_disabled', `Team "${found.team.name}" is turned off.`);
-    return found;
+  /** Takes a place for one request. A full gateway says so at once instead of running out of memory. */
+  function enter(team: Team): () => void {
+    const mine = running.get(team.id) ?? 0;
+    const tooMany = team.visitor !== null && mine >= (visitors?.max_parallel ?? 0);
+    if (tooMany || total >= config.settings.max_parallel) {
+      throw new GatewayError(tooMany ? 429 : 503, tooMany ? 'rate_limit_error' : 'provider_error', tooMany ? 'too_many_at_once' : 'gateway_busy',
+        tooMany ? `A visitor can run ${visitors?.max_parallel} requests at the same time.` : 'The gateway is busy. Try again in a second.',
+        { headers: { 'retry-after': '1' } });
+    }
+    total += 1;
+    running.set(team.id, mine + 1);
+    let left = false;
+    return () => {
+      if (left) return;
+      left = true;
+      total -= 1;
+      const rest = (running.get(team.id) ?? 1) - 1;
+      if (rest > 0) running.set(team.id, rest);
+      else running.delete(team.id);
+    };
   }
 
   const mayUse = (team: Team, model: string) => !team.allowedModels || team.allowedModels.includes(model);
@@ -68,31 +110,41 @@ export function createProxy(deps: ProxyDeps) {
   }
 
   async function handle(kind: Kind, request: Request): Promise<Response> {
+    const id = crypto.randomUUID();
     const parent = propagation.extract(context.active(), Object.fromEntries(request.headers));
     const span = tracer.startSpan(`POST /v1/${kind === 'chat' ? 'chat/completions' : 'embeddings'}`, { kind: SpanKind.SERVER }, parent);
     let streaming = false;
+    let leave = () => {};
     try {
-      const response = await run(kind, request, span);
+      const found = await auth(request);
+      leave = enter(found.team);
+      const response = await run(kind, request, span, { id, leave, ...found });
       streaming = response.headers.get('content-type') === 'text/event-stream';
       return response;
     } catch (err) {
       const known = err instanceof GatewayError;
       span.setAttribute('error.type', known ? err.code : 'internal');
       if (!known || err.status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
+      if (known) err.headers['x-request-id'] = id;
       throw err;
     } finally {
-      if (!streaming) span.end(); // a streamed reply ends its span itself
+      if (!streaming) {
+        leave();
+        span.end(); // a streamed reply does both itself
+      }
     }
   }
 
-  async function run(kind: Kind, request: Request, span: Span): Promise<Response> {
+  async function run(
+    kind: Kind, request: Request, span: Span,
+    { id, leave, team, keyId }: { id: string; leave: () => void; team: Team; keyId: string },
+  ): Promise<Response> {
     const startedAt = now();
-    const { team, keyId } = await authenticate(request);
-    span.setAttribute('gateway.team', team.name);
+    span.setAttribute('gateway.team', labelOf(team));
 
     const parsed = schemas[kind].safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw badRequest(`Invalid request: ${z.prettifyError(parsed.error)}`);
-    const body: Json = parsed.data;
+    const body: Json = team.visitor === null || kind !== 'chat' ? parsed.data : forVisitor(parsed.data);
     const targets = targetsFor(team, body.model);
     span.setAttribute('gateway.model', body.model);
 
@@ -119,18 +171,19 @@ export function createProxy(deps: ProxyDeps) {
 
     let admission: Admission;
     try {
-      admission = await limits.admit(team.id, guess);
+      admission = await limits.admit(team.id, id, guess);
     } catch (err) {
       if (err instanceof GatewayError) {
         const done = record('blocked', err.status, err.code);
-        measure(team, done);
-        await limits.logBlocked(team.id, done);
+        measure(team, id, done);
+        if (team.visitor !== null) blocked.add(team.visitor);
+        if (team.visitor === null || blocked.blockedMs(team.visitor) === 0) await limits.logBlocked(team.id, id, done);
       }
       throw err;
     }
 
     const finish = async (done: FinishedRequest, call?: Span) => {
-      measure(team, done);
+      measure(team, id, done);
       span.setAttributes({ 'gateway.outcome': done.outcome, 'gateway.cost_usd': nanoToUsd(done.costNano) });
       call?.setAttributes({ 'gen_ai.usage.input_tokens': done.inputTokens, 'gen_ai.usage.output_tokens': done.outputTokens });
       if (done.outcome !== 'ok') call?.setAttribute('error.type', done.reason ?? done.outcome);
@@ -143,7 +196,10 @@ export function createProxy(deps: ProxyDeps) {
     const signal = AbortSignal.any([request.signal, aborter.signal]);
     let answer: Answer;
     try {
-      answer = await askInOrder(targets, { kind, body, maxTokens: guess.maxTokens, signal, fetch: deps.fetch }, deps, trace.setSpan(context.active(), span));
+      answer = await askInOrder(
+        targets, { kind, body, maxTokens: guess.maxTokens, signal, fetch: deps.fetch }, deps, trace.setSpan(context.active(), span),
+        { scope: team.id, outages: team.outages },
+      );
     } catch (err) {
       const attempts = err instanceof FailoverError ? err.attempts : [];
       const cause = err instanceof FailoverError ? err.cause : new GatewayError(500, 'api_error', 'internal', 'Something went wrong in the gateway.');
@@ -154,7 +210,7 @@ export function createProxy(deps: ProxyDeps) {
     const { target, reply, attempts, slot, span: call } = answer;
     const headers = {
       ...admission.headers,
-      'x-request-id': admission.id,
+      'x-request-id': id,
       'x-gateway-provider': target.provider,
       'x-gateway-model': target.model,
       'x-gateway-attempts': attempts.map((a) => `${a.provider}:${a.status ?? a.reason}`).join(', '),
@@ -181,6 +237,7 @@ export function createProxy(deps: ProxyDeps) {
         const usage = end.usage ?? { ...NO_USAGE, input: guess.input, output: textTokens(end.text), estimated: true };
         if (end.outcome === 'failed') metrics.attempts.add(1, { provider: target.provider, model: target.model, result: 'stream_cut' });
         await finish(record(end.outcome, 200, end.outcome === 'ok' ? null : end.reason, { attempts, target, usage, firstTokenMs }), call);
+        leave();
         span.end();
       },
     });
@@ -189,8 +246,20 @@ export function createProxy(deps: ProxyDeps) {
     });
   }
 
-  function measure(team: Team, done: FinishedRequest) {
-    const about = { team: team.name, model: done.model };
+  /** Keeps the replies of visitors short, whatever they ask for. */
+  function forVisitor(body: Json): Json {
+    const wanted = body.max_completion_tokens ?? body.max_tokens ?? Infinity;
+    const { max_completion_tokens: _, n: __, ...rest } = body;
+    return { ...rest, max_tokens: Math.min(wanted, visitors?.max_tokens ?? 1) };
+  }
+
+  function measure(team: Team, id: string, done: FinishedRequest) {
+    deps.onRequest?.({
+      id, team: labelOf(team), model: done.model, outcome: done.outcome, status: done.status, reason: done.reason, provider: done.provider,
+      tried: done.attempts.map((a) => `${a.provider}:${a.practice ? 'practice_' : ''}${a.status ?? a.reason}`),
+      tokens: done.inputTokens + done.outputTokens, cost_usd: nanoToUsd(done.costNano), ms: Math.round(done.durationMs),
+    });
+    const about = { team: labelOf(team), model: done.model };
     metrics.requests.add(1, { ...about, outcome: done.outcome, reason: done.reason ?? '' });
     if (done.outcome === 'blocked') return;
     const served = { ...about, provider: done.provider ?? 'none' };
@@ -203,7 +272,7 @@ export function createProxy(deps: ProxyDeps) {
   }
 
   async function listModels(request: Request): Promise<Response> {
-    const { team } = await authenticate(request);
+    const { team } = await auth(request);
     const data = [...config.models.keys()]
       .filter((model) => mayUse(team, model))
       .map((id) => ({ id, object: 'model', created: 0, owned_by: 'ai-failover' }));

@@ -7,6 +7,18 @@ settings:
   circuit_cooldown_ms: 30000  # how long it rests before one request tests it again
   default_max_tokens: 8192    # reply length assumed when a request sets no max_tokens
   request_log_days: 30
+  # max_parallel: 500         # requests at once, for everyone together
+  # max_body_mb: 32
+
+# Lets anyone open a workspace with its own key on the start page. Leave it out, and only you can create teams.
+# visitors:
+#   hours: 24                   # then the workspace, its key and its log are deleted
+#   models: [fast]
+#   requests_per_day: 40        # for one address
+#   workspaces_per_day: 5       # for one address
+#   total_requests_per_day: 400 # for all visitors together
+#   max_tokens: 400             # longest reply
+#   budget_usd: 0.02
 
 providers:
   groq:
