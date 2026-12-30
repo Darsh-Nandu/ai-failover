@@ -45,6 +45,7 @@ traffic with an outage in it. There, the real gateway and a real PostgreSQL run 
 |:--|:--|
 | **One API** | Apps use any OpenAI client. Requests to Claude are translated on the way, and so are the replies. |
 | **Automatic failover** | Rate limits, server errors, timeouts and lost connections move a request to the next provider. |
+| **Choose who is first** | One header sends a request to the provider you want. The others still step in when it fails. |
 | **Rest for broken providers** | One that keeps failing is skipped for a while, then tested with a single request. |
 | **Team budgets** | Dollars per day, week or month. The cost is reserved before the call, not counted after it. |
 | **Rate limits** | Requests and tokens per minute for each team, over a sliding window. |
@@ -121,6 +122,9 @@ const reply = await ai.chat.completions.create({
 ```
 
 `fast` is a name from [`gateway.yaml`](gateway.yaml), where you decide which providers stand behind it.
+
+To start a request with one of them, send the header `x-gateway-first: mistral`. If Mistral fails, the others still
+answer in their usual order.
 
 ## How it works
 
@@ -576,6 +580,7 @@ starts the whole Docker stack.
 | [1](https://github.com/Darsh-Nandu/ai-failover/tree/15b007f) | A router between two Groq keys that switches when traffic is high or the first key fails |
 | [2](https://github.com/Darsh-Nandu/ai-failover/tree/d0610d1) | A gateway for many providers, with teams, budgets, rate limits, a database, metrics and traces |
 | 3 | A live app with real models, free workspaces, practice outages, traffic statistics, and new pages |
+| 3.1 | A plug that you can pick up and connect to a provider, and a header that does the same for apps |
 
 ## License
 

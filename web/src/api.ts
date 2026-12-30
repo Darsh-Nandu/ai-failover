@@ -181,10 +181,11 @@ export function readSteps(header: string | null): Step[] {
 export async function ask(
   call: Call, key: string, model: string, question: string,
   on: { route(steps: Step[], id: string): void; text(text: string): void },
+  first: string | null = null,
 ): Promise<string> {
   const res = await send(call, '/v1/chat/completions', {
     method: 'POST',
-    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', ...(first && { 'x-gateway-first': first }) },
     body: JSON.stringify({
       model, stream: true, max_tokens: 400,
       messages: [

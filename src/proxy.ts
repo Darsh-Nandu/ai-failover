@@ -100,6 +100,16 @@ export function createProxy(deps: ProxyDeps) {
     return targets;
   }
 
+  /** Puts the provider that the caller asked for in front. The others keep their order and still step in. */
+  function startWith(first: string | null, targets: Target[], model: string): Target[] {
+    if (first === null) return targets;
+    const chosen = targets.filter((t) => t.provider === first);
+    if (chosen.length === 0) {
+      throw badRequest(`Model "${model}" has no provider "${first}". It has: ${[...new Set(targets.map((t) => t.provider))].join(', ')}.`, 'unknown_provider');
+    }
+    return [...chosen, ...targets.filter((t) => t.provider !== first)];
+  }
+
   /** The most this request can cost, whichever provider ends up answering. */
   function estimate(kind: Kind, body: Json, targets: Target[]) {
     const input = estimateInput(body);
@@ -145,7 +155,7 @@ export function createProxy(deps: ProxyDeps) {
     const parsed = schemas[kind].safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw badRequest(`Invalid request: ${z.prettifyError(parsed.error)}`);
     const body: Json = team.visitor === null || kind !== 'chat' ? parsed.data : forVisitor(parsed.data);
-    const targets = targetsFor(team, body.model);
+    const targets = startWith(request.headers.get('x-gateway-first'), targetsFor(team, body.model), body.model);
     span.setAttribute('gateway.model', body.model);
 
     const guess = estimate(kind, body, targets);

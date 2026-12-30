@@ -37,11 +37,14 @@ export interface TryProps {
 /** A question box, a cable, and a board of providers that can be switched off. */
 export function Try({ call, model, targets, getKey, findRow, setOutages, onDone, left, coach = false, children }: TryProps) {
   const stage = useRef<HTMLDivElement>(null);
-  const { control, drawing } = useCable(stage);
   const [question, setQuestion] = useState('');
   const [round, setRound] = useState<Round | null>(null);
   const [switching, setSwitching] = useState<Outages | null>(null);
   const [problem, setProblem] = useState('');
+  /** The provider that the visitor connected by hand. It is asked first until the plug is moved again. */
+  const [first, setFirst] = useState<string | null>(null);
+  const [moved, setMoved] = useState(false);
+  const [aim, setAim] = useState<number | null>(null);
   const field = useId();
   const box = useRef<HTMLFormElement>(null);
 
@@ -51,11 +54,30 @@ export function Try({ call, model, targets, getKey, findRow, setOutages, onDone,
   live.current = { targets, outages };
   const change = (part: Partial<Round>) => setRound((r) => r && { ...r, ...part });
 
+  const connect = (index: number) => {
+    setFirst(live.current.targets[index]!.provider);
+    setMoved(true);
+    setProblem('');
+  };
+  const { control, drawing } = useCable(stage, { enabled: !busy, onAim: setAim, onConnect: connect });
+
+  /** The first provider that is not resting, in the order the gateway will use. */
+  const starting = () => {
+    const all = live.current.targets.map((t, index) => ({ ...t, index }));
+    const order = [...all.filter((t) => t.provider === first), ...all.filter((t) => t.provider !== first)];
+    return (order.find((t) => t.state !== 'resting') ?? order[0]!).index;
+  };
   // Before the first question the plug waits at the provider that would be asked
-  const waiting = Math.max(0, targets.findIndex((t) => t.state !== 'resting'));
+  const waiting = starting();
+  const untouched = !round && !first;
   useEffect(() => {
-    if (!round) void control.goTo(waiting);
-  }, [control, round, waiting]);
+    if (untouched) void control.goTo(waiting);
+  }, [control, untouched, waiting]);
+  useEffect(() => {
+    if (!untouched) return;
+    const timer = setTimeout(() => void control.tug(), 1600);
+    return () => clearTimeout(timer);
+  }, [control, untouched]);
 
   async function submit(text: string) {
     const asked = text.trim();
@@ -65,7 +87,8 @@ export function Try({ call, model, targets, getKey, findRow, setOutages, onDone,
     // On a phone the board is below the question box, so bring both into view
     if (stage.current!.clientWidth < 940) box.current!.scrollIntoView({ behavior: still() ? 'instant' : 'smooth', block: 'start' });
     const indexOf = (provider: string) => live.current.targets.findIndex((t) => t.provider === provider);
-    const start = Math.max(0, live.current.targets.findIndex((t) => t.state !== 'resting'));
+    const start = starting();
+    setMoved(false);
     setRound({ question: asked, state: 'asking', steps: [], at: live.current.targets[start]!.provider, text: '', error: null, row: null });
     control.flow(true);
     let shown = false;
@@ -103,7 +126,7 @@ export function Try({ call, model, targets, getKey, findRow, setOutages, onDone,
           latest = value;
           if (shown) change({ text: value });
         },
-      });
+      }, first);
       await moving;
       change({ text: latest });
       control.flow(false);
@@ -134,7 +157,9 @@ export function Try({ call, model, targets, getKey, findRow, setOutages, onDone,
     setSwitching(null);
   }
 
-  const advice = coach ? advise(round, targets, outages) : null;
+  const advice = coach ? advise(round, targets, outages, moved ? first : null) : null;
+  const plugged = moved ? first : round?.steps.length ? round.at : targets[waiting]!.provider;
+  const button = busy ? 'Asking' : moved ? `Ask ${shortName(first!)}` : round && question.trim() === round.question ? 'Ask again' : 'Ask';
 
   return (
     <div className="stage" ref={stage}>
@@ -145,7 +170,7 @@ export function Try({ call, model, targets, getKey, findRow, setOutages, onDone,
           <label htmlFor={field}>Your question</label>
           <div className="ask-line">
             <input id={field} value={question} maxLength={500} autoComplete="off" placeholder={SUGGESTIONS[0]} onChange={(e) => setQuestion(e.target.value)} />
-            <button type="submit" className="button strong" disabled={busy}>{busy ? 'Asking' : round && question.trim() === round.question ? 'Ask again' : 'Ask'}</button>
+            <button type="submit" className="button strong" disabled={busy}>{button}</button>
           </div>
           <span className="outlet" data-outlet aria-hidden="true" />
         </form>
@@ -161,8 +186,9 @@ export function Try({ call, model, targets, getKey, findRow, setOutages, onDone,
       </div>
 
       <ol className="board" aria-label="Providers, in the order they are asked">
-        {targets.map((t) => (
-          <Provider key={t.provider} target={t} round={round} off={Boolean(outages[t.provider])} hint={advice?.point === t.provider}
+        {targets.map((t, i) => (
+          <Provider key={t.provider} aimed={aim === i} plugged={plugged === t.provider} onPlug={() => (void control.goTo(i), connect(i))}
+            target={t} round={round} off={Boolean(outages[t.provider])} hint={advice?.point === t.provider}
             busy={busy} onFlip={() => void flip(t.provider)} />
         ))}
       </ol>
@@ -170,7 +196,20 @@ export function Try({ call, model, targets, getKey, findRow, setOutages, onDone,
   );
 }
 
-function Provider({ target, round, off, hint, busy, onFlip }: { target: Target; round: Round | null; off: boolean; hint: boolean; busy: boolean; onFlip(): void }) {
+interface ProviderProps {
+  target: Target;
+  round: Round | null;
+  off: boolean;
+  hint: boolean;
+  busy: boolean;
+  /** The plug is held in front of this row. */
+  aimed: boolean;
+  plugged: boolean;
+  onFlip(): void;
+  onPlug(): void;
+}
+
+function Provider({ target, round, off, hint, busy, aimed, plugged, onFlip, onPlug }: ProviderProps) {
   const { provider } = target;
   const name = nameOf(provider, target.label);
   const step = round?.steps.find((s) => s.provider === provider);
@@ -189,8 +228,8 @@ function Provider({ target, round, off, hint, busy, onFlip }: { target: Target; 
   else state = target.state === 'testing' ? 'Will be tested next' : 'Ready';
 
   return (
-    <li className="provider" data-mark={mark} data-off={off || undefined}>
-      <span className="socket" data-socket aria-hidden="true"><i /><i /></span>
+    <li className="provider" data-mark={mark} data-off={off || undefined} data-aim={aimed || undefined}>
+      <button type="button" className="socket" data-socket aria-label={`Connect the plug to ${name}`} aria-pressed={plugged} disabled={busy} onClick={onPlug}><i /><i /></button>
       <div className="who">
         <strong>{name}</strong>
         <span>{target.model}</span>
@@ -228,9 +267,16 @@ function Receipt({ row }: { row: Row }) {
 }
 
 /** What a first-time visitor should know or do next. */
-function advise(round: Round | null, targets: Target[], outages: Outages): { key: string; text: string; point?: string } {
+function advise(round: Round | null, targets: Target[], outages: Outages, connected: string | null): { key: string; text: string; point?: string } {
   const label = (provider: string) => shortName(provider);
-  if (!round) return { key: 'start', text: 'Ask something. A real model answers, and the yellow cable shows which one.' };
+  if (connected) {
+    const target = targets.find((t) => t.provider === connected)!;
+    const name = label(connected);
+    if (outages[connected]) return { key: `at-${connected}-off`, text: `${name} is switched off. Ask, and watch the plug move on by itself.` };
+    if (target.state === 'resting') return { key: `at-${connected}-rest`, text: `${name} rests after its failures, so the gateway skips it for a moment.` };
+    return { key: `at-${connected}`, text: `The plug is in ${name}, so your next question goes there first.` };
+  }
+  if (!round) return { key: 'start', text: 'Ask something and see who answers. Or pick up the plug and connect it to another provider.' };
   if (round.state === 'asking' || round.state === 'answering') {
     const failed = round.steps.find((s) => s.result === 'failed');
     return failed

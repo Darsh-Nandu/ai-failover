@@ -1,6 +1,6 @@
 {
   "name": "ai-failover",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "private": true,
   "description": "LLM gateway with per-team budgets, rate limits and automatic failover across OpenAI, Anthropic, Gemini, Groq, Ollama and custom endpoints",
   "type": "module",

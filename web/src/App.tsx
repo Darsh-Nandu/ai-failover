@@ -32,7 +32,7 @@ export function App({ place, adminKey = null }: { place: Place; adminKey?: strin
     <>
       <header className="top">
         <a className="brand" href="#/">
-          <svg viewBox="0 0 34 24" aria-hidden="true"><path d="M1 5h32" /><path d="M8 7l9 12h16" /></svg>
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M23 8.5h6.5M23 17.5h6.5" /><path d="M3.5 29v-9a7 7 0 0 1 7-7H14" /><rect x="11" y="3" width="13" height="20" rx="3.5" /></svg>
           AI Failover
         </a>
         <nav aria-label="Main">

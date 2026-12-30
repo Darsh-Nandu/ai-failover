@@ -205,6 +205,22 @@ test('a used up budget blocks with 402, and free models keep working', async () 
   assert.equal((await g.chat(t.key, { model: 'free' })).status, 200);
 });
 
+test('a caller can choose which provider is asked first', async () => {
+  const g = await setup(db, { 'two.test': () => (g.sent.length > 1 ? failReply(500) : okReply()) });
+  const t = await g.team();
+  const start = (first: string) => g.chat(t.key, {}, { headers: { authorization: `Bearer ${t.key}`, 'content-type': 'application/json', 'x-gateway-first': first } });
+  const chosen = await start('two');
+  assert.equal(chosen.headers.get('x-gateway-attempts'), 'two:200');
+  // The others still step in when it fails
+  const saved = await start('two');
+  assert.equal(saved.status, 200);
+  assert.equal(saved.headers.get('x-gateway-attempts'), 'two:500, one:200');
+  const wrong = await start('three');
+  assert.equal(wrong.status, 400);
+  assert.equal(await errorCode(wrong), 'unknown_provider');
+  assert.equal(g.sent.length, 3);
+});
+
 test('parallel requests cannot spend the same money twice', async () => {
   // No provider answers before all twelve requests were admitted or refused, however slow the machine is
   let allDecided = () => {};

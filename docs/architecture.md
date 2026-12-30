@@ -89,6 +89,15 @@ Deleting the workspace does not give the questions back, because the count belon
 is not stored. The gateway keeps a hash of the network, the date and the admin key, so the same visitor has another code
 the next day. IPv6 addresses count by their first 64 bits, since one connection usually has all addresses below that.
 
+## Starting with one provider
+
+A request can name the provider to ask first, with the header `x-gateway-first`. That provider moves to the front of the
+list and the others keep their order, so failover, resting and limits work as always. Budgets need no change either:
+the reservation already covers the most expensive provider of the model. A name that the model does not have is refused
+with `unknown_provider`, because ignoring it would hide a typing mistake.
+
+It is a header and not part of the body, so OpenAI clients can send it without a change to their types.
+
 ## Practice outages
 
 Failover is hard to try, because nobody can switch off a provider. A team can tell the gateway to pretend that one is

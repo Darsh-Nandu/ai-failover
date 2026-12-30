@@ -8,6 +8,9 @@ the simplest to the most realistic.
 Open the [live app](https://ai-failover-152-70-79-92.sslip.io), ask a question, then switch the provider off that
 answered and ask again. It only affects you.
 
+You can also pick up the yellow plug and connect it to a provider. Your next question goes there first, and if you
+switched that provider off, the plug moves on by itself. An app does the same with the header `x-gateway-first`.
+
 On your own gateway, open Providers in the dashboard, choose a team, and set what a provider does for it: be down,
 be rate limited, or be too slow. Set it back to "Works" when you are done.
 
