@@ -3,7 +3,9 @@ import type { Call, Info, Model, Row, Workspace } from './api.ts';
 import { Budget } from './Budget.tsx';
 import { Code } from './Code.tsx';
 import { many, nameOf } from './format.ts';
-import { Reveal, useLive } from './hooks.tsx';
+import { Reveal, still, useLive } from './hooks.tsx';
+import { Lanes } from './Lanes.tsx';
+import { Module } from './Module.tsx';
 import { Path } from './Path.tsx';
 import { isGone, type Visitor } from './session.ts';
 import { Story } from './Story.tsx';
@@ -88,6 +90,9 @@ export function Home({ place, visitors, visitor }: { place: Place; visitors: Non
                 </p>
               ))}
             {problem && <p className="trouble" role="alert">{problem}</p>}
+            <p>
+              Do you want this without a gateway? <button type="button" className="link" onClick={() => document.getElementById('module')!.scrollIntoView({ behavior: still() ? 'auto' : 'smooth' })}>Put it into your own app</button>
+            </p>
           </div>
           <Code base={place.base} secret={client && !place.simulated ? client.key : null} model={model.name} />
         </Reveal>
@@ -103,6 +108,19 @@ export function Home({ place, visitors, visitor }: { place: Place; visitors: Non
             </p>
           </div>
           <Budget />
+        </Reveal>
+      </section>
+
+      <section className="band" aria-labelledby="kinds-title">
+        <Reveal>
+          <div className="kinds-head">
+            <h2 id="kinds-title">The same requests, eight kinds of limits</h2>
+            <p>
+              A limit protects you from an app that asks too much, but each kind reacts in its own way. Send a few requests and compare who gets through.
+              Pick a kind to see how it works.
+            </p>
+          </div>
+          <Lanes />
         </Reveal>
       </section>
 
@@ -125,6 +143,8 @@ export function Home({ place, visitors, visitor }: { place: Place; visitors: Non
           </div>
         </Reveal>
       </section>
+
+      <Module />
 
       <section className="closing" aria-labelledby="own-title">
         <Reveal>

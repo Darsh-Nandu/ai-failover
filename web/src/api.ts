@@ -39,6 +39,8 @@ export interface Info {
 }
 
 export type Period = 'day' | 'week' | 'month';
+/** How requests and tokens per minute are counted. */
+export type RateType = 'sliding-window' | 'fixed-window' | 'sliding-log' | 'token-bucket' | 'gcra';
 export interface Team {
   id: string;
   name: string;
@@ -46,6 +48,7 @@ export interface Team {
   budget_period: Period;
   rpm: number | null;
   tpm: number | null;
+  rate_type: RateType;
   allowed_models: string[] | null;
   disabled: boolean;
   outages: Outages;

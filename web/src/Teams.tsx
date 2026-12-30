@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { Client, Key, Model, Period, Team, TeamList } from './api.ts';
+import type { Client, Key, Model, Period, RateType, Team, TeamList } from './api.ts';
 import { count, day, many } from './format.ts';
 import { CopyButton } from './hooks.tsx';
+import { RATE_TYPES, rateName } from './kinds.ts';
 import { Meter } from './Overview.tsx';
 
 /** A dialog that is open for as long as it is on the page. */
@@ -42,7 +43,7 @@ export function Teams({ client, list, models, refresh }: { client: Client; list:
                 <h2>{t.name}</h2>
                 <p>
                   {t.disabled ? 'Turned off, all requests are refused' : [
-                    t.rpm && `${many(t.rpm, 'request')} a minute`, t.tpm && `${count(t.tpm)} tokens a minute`, t.allowed_models ? `only ${t.allowed_models.join(', ')}` : 'every model',
+                    t.rpm && `${many(t.rpm, 'request')} a minute`, t.tpm && `${count(t.tpm)} tokens a minute`, (t.rpm || t.tpm) && rateName(t.rate_type), t.allowed_models ? `only ${t.allowed_models.join(', ')}` : 'every model',
                   ].filter(Boolean).join(', ')}
                 </p>
               </div>
@@ -82,6 +83,7 @@ export function Teams({ client, list, models, refresh }: { client: Client; list:
 function Edit({ client, team, models, onClose, onSaved }: { client: Client; team: Team | null; models: Model[]; onClose(): void; onSaved(team: Team): Promise<void> }) {
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
+  const [kind, setKind] = useState<RateType>(team?.rate_type ?? 'sliding-window');
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,7 +93,7 @@ function Edit({ client, team, models, onClose, onSaved }: { client: Client; team
     setBusy(true);
     try {
       await onSaved(await client.request<Team>(team ? 'PATCH' : 'POST', team ? `/teams/${team.id}` : '/teams', {
-        name: form.get('name'), budget_usd: number('budget_usd'), budget_period: form.get('budget_period') as Period, rpm: number('rpm'), tpm: number('tpm'),
+        name: form.get('name'), budget_usd: number('budget_usd'), budget_period: form.get('budget_period') as Period, rpm: number('rpm'), tpm: number('tpm'), rate_type: form.get('rate_type') as RateType,
         allowed_models: chosen.length === models.length ? null : chosen, disabled: form.get('disabled') === 'on',
       }));
     } catch (err) {
@@ -107,6 +109,10 @@ function Edit({ client, team, models, onClose, onSaved }: { client: Client; team
         <label>It starts again every <select name="budget_period" defaultValue={team?.budget_period ?? 'month'}><option value="day">day</option><option value="week">week</option><option value="month">month</option></select></label>
         <label>Requests per minute <input name="rpm" type="number" min={1} step={1} placeholder="No limit" defaultValue={team?.rpm ?? ''} /></label>
         <label>Tokens per minute <input name="tpm" type="number" min={1} step={1} placeholder="No limit" defaultValue={team?.tpm ?? ''} /></label>
+        <label className="wide">How the limit is counted
+          <select name="rate_type" value={kind} onChange={(e) => setKind(e.target.value as RateType)}>{RATE_TYPES.map(([type, name]) => <option key={type} value={type}>{name}</option>)}</select>
+          <span className="hint">{RATE_TYPES.find(([type]) => type === kind)![2]}</span>
+        </label>
         <fieldset className="wide">
           <legend>Models it may use</legend>
           {models.map((m) => (

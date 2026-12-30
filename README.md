@@ -17,7 +17,7 @@
 <img alt="Ollama" src="https://img.shields.io/badge/Ollama-000000?style=flat-square&logo=ollama&logoColor=white">
 <img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white">
 
-**[Live app](https://ai-failover-152-70-79-92.sslip.io)** &nbsp;|&nbsp; **[Browser demo](https://darsh-nandu.github.io/ai-failover/)** &nbsp;|&nbsp; **[Quick start](#quick-start)** &nbsp;|&nbsp; **[How it works](#how-it-works)** &nbsp;|&nbsp; **[Architecture](#architecture)** &nbsp;|&nbsp; **[Reference](#reference)**
+**[Live app](https://ai-failover-152-70-79-92.sslip.io)** &nbsp;|&nbsp; **[Browser demo](https://darsh-nandu.github.io/ai-failover/)** &nbsp;|&nbsp; **[Quick start](#quick-start)** &nbsp;|&nbsp; **[Use it as a module](#use-it-as-a-module)** &nbsp;|&nbsp; **[How it works](#how-it-works)** &nbsp;|&nbsp; **[Architecture](#architecture)** &nbsp;|&nbsp; **[Reference](#reference)**
 
 </div>
 
@@ -39,6 +39,9 @@ It also runs on your own computer or server, with one command and a built-in dat
 **[browser demo](https://darsh-nandu.github.io/ai-failover/)** shows what its owner sees: teams, budgets and a day of
 traffic with an outage in it. There, the real gateway and a real PostgreSQL run inside the tab, with simulated providers.
 
+Do you want this inside your own code, without a gateway? The rate limits and the failover are also
+**[a module](#use-it-as-a-module)** that you can add to any JavaScript app.
+
 ### Features
 
 | Feature | What it means |
@@ -48,7 +51,7 @@ traffic with an outage in it. There, the real gateway and a real PostgreSQL run 
 | **Choose who is first** | One header sends a request to the provider you want. The others still step in when it fails. |
 | **Rest for broken providers** | One that keeps failing is skipped for a while, then tested with a single request. |
 | **Team budgets** | Dollars per day, week or month. The cost is reserved before the call, not counted after it. |
-| **Rate limits** | Requests and tokens per minute for each team, over a sliding window. |
+| **Rate limits** | Requests and tokens per minute for each team. You choose how they are counted, out of five kinds. |
 | **Any provider** | OpenAI, Anthropic, Gemini, Groq, Mistral, OpenRouter, Ollama, and every server that speaks the OpenAI API. |
 | **Practice outages** | Let a provider pretend to be down, limited or slow for one team, and see what its app does. |
 | **Free workspaces** | Let visitors try your gateway without an account, inside hard daily limits. Off by default. |
@@ -123,6 +126,38 @@ const reply = await ai.chat.completions.create({
 
 `fast` is a name from [`gateway.yaml`](gateway.yaml), where you decide which providers stand behind it.
 
+## Use it as a module
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/limits-dark.png"><img alt="The same 16 requests sent to eight kinds of limits. The fixed window lets 10 through, the sliding window 5, and the leaky bucket makes some wait" src="docs/images/limits-light.png" width="100%"></picture>
+
+[`ai-failover-kit`](packages/ai-failover-kit) is the part of this project that does the work, as a package without
+dependencies. The gateway is built on it. Take the piece you need:
+
+| You want | Use |
+|:--|:--|
+| To limit an API, a sign-in form or a job | `createLimiter`, with eight kinds of limits, and adapters for Express, Fastify, Hono and Next.js |
+| A second choice when a service is down | `createFailover`, for any functions that do the same job |
+| AI replies that do not depend on one provider | `createAI`, or `ai.fetch()` for code that already uses the OpenAI SDK |
+
+```js
+import { createLimiter, slidingWindow, quota } from 'ai-failover-kit';
+import { rateLimit } from 'ai-failover-kit/express';
+
+const limiter = createLimiter({
+  rules: [slidingWindow({ limit: 100, per: '1m' }), quota({ limit: 10_000, per: 'month' })],
+});
+
+app.use(rateLimit({ limiter }));
+```
+
+```bash
+npm install https://github.com/Darsh-Nandu/ai-failover/releases/download/v3.2.0/ai-failover-kit.tgz
+```
+
+The picture is from the start page, where you can send requests to all eight kinds and compare them. Counters live in
+memory, Redis or PostgreSQL. The [guide](packages/ai-failover-kit/README.md) has the kinds of limits
+compared, and an example for each framework.
+
 To start a request with one of them, send the header `x-gateway-first: mistral`. If Mistral fails, the others still
 answer in their usual order.
 
@@ -134,7 +169,7 @@ A request passes three checks, then goes down the list of providers until one an
 
 ### 1. Key and limits
 
-The key says which team is asking. Its requests and tokens of the last 60 seconds are compared with its limits. Over
+The key says which team is asking. Its requests and tokens per minute are compared with its limits. Over
 the limit, the app gets `429` and is told how long to wait.
 
 ### 2. Budget
@@ -242,7 +277,7 @@ flowchart LR
     admin[Dashboard] --> gateway
     subgraph gateway[Gateway]
         proxy[proxy.ts<br>one request] --> limits[limits.ts<br>budgets, rates]
-        proxy --> failover[failover.ts<br>health.ts] --> adapters[providers/<br>translation]
+        proxy --> failover[failover.ts<br>health.ts] --> adapters[ai-failover-kit<br>translation, breaker]
     end
     limits --> db[(PostgreSQL)]
     adapters --> cloud[OpenAI, Anthropic,<br>Gemini, Groq]
@@ -293,13 +328,14 @@ erDiagram
     teams ||--o{ requests : makes
     teams ||--o{ usage_days : "adds up to"
     teams ||--o{ reservations : holds
-    teams ||--o{ rate_windows : "is counted in"
+    teams ||--o{ rate_limits : "is counted in"
     teams {
         text name
         bigint budget_nano
         text budget_period
         int rpm
         int tpm
+        text rate_type
     }
     api_keys {
         text prefix
@@ -321,10 +357,10 @@ erDiagram
         bigint cost_nano
         timestamptz expires_at
     }
-    rate_windows {
-        bigint minute
-        int requests
-        bigint tokens
+    rate_limits {
+        text key
+        jsonb state
+        double expires_at
     }
 ```
 
@@ -336,17 +372,18 @@ that out for itself.
 
 ```
 gateway.yaml          providers, models and prices
-src/
+packages/
+  ai-failover-kit/    the module: rate limits, failover and the AI client
+src/                  the gateway, built on the module
   server.ts           starts everything in Node
   gateway.ts          puts the parts together, also for the tests and the demo
   proxy.ts            one request from start to end, including streams
   failover.ts         tries the providers in order
-  health.ts           rests the ones that keep failing
+  health.ts           rests the ones that keep failing, apart from practice outages
   limits.ts           budgets and rate limits
   admin.ts, store.ts  teams, keys and the request log
   workspace.ts        what a team sees of itself, and workspaces for visitors
   outages.ts          providers that pretend to fail
-  providers/          the OpenAI format, the translation for Anthropic, streaming
   db/                 PostgreSQL, PGlite and migrations
   telemetry*.ts       metrics and traces
 web/                  the start page and the dashboard
@@ -567,6 +604,8 @@ SERVER=user@host ./deploy/deploy.sh
 | Test and check types | `npm test` |
 | Test against a PostgreSQL server, which is emptied | `TEST_DATABASE_URL=postgres://... node --test --test-concurrency=1 test/gateway.test.ts test/visitors.test.ts` |
 | Build the browser demo into `dist/demo` | `npm run build:demo` |
+| Build the module into its `dist` | `npm run build:kit` |
+| Test the module with a Redis server too | `TEST_REDIS_URL=redis://... node --test packages/*/test/*.test.ts` |
 
 The tests run the gateway against a real PostgreSQL engine and stand-in providers that fail in every way listed above.
 They cover broken streams, budgets under parallel requests, rate limits and the translation for Anthropic. Others start
@@ -580,7 +619,8 @@ starts the whole Docker stack.
 | [1](https://github.com/Darsh-Nandu/ai-failover/tree/15b007f) | A router between two Groq keys that switches when traffic is high or the first key fails |
 | [2](https://github.com/Darsh-Nandu/ai-failover/tree/d0610d1) | A gateway for many providers, with teams, budgets, rate limits, a database, metrics and traces |
 | 3 | A live app with real models, free workspaces, practice outages, traffic statistics, and new pages |
-| 3.1 | A plug that you can pick up and connect to a provider, and a header that does the same for apps |
+| [3.1](https://github.com/Darsh-Nandu/ai-failover/tree/78c77bf) | A plug that you can pick up and connect to a provider, and a header that does the same for apps |
+| 3.2 | A module for your own apps, `ai-failover-kit`, and a choice of five kinds of limits for each team |
 
 ## License
 

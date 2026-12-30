@@ -283,6 +283,48 @@ input[type='range'] { width: 100%; height: 44px; accent-color: var(--accent); }
 .budget-refused i { width: 34px; height: 34px; border-radius: 8px; border: 2px dashed var(--bad); animation: drop .4s var(--glide); }
 .budget figcaption { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 12px; min-height: 54px; }
 
+/* The same requests in eight lanes, one for each kind of limit */
+.kinds-head { max-width: 46em; }
+.kinds-head p { margin-top: 18px; font-size: 18px; color: var(--muted); }
+.kinds { margin-top: clamp(24px, 4vh, 40px); padding: clamp(18px, 2.6vw, 32px); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+.kinds-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.kinds-bar .link { margin-left: 8px; }
+.kinds-key { display: flex; align-items: center; gap: 7px; margin-left: auto; color: var(--muted); font-size: 15px; }
+.kinds-key i:not(:first-child) { margin-left: 11px; }
+.kinds ul { margin-top: 18px; }
+.kinds li { display: grid; grid-template-columns: 218px minmax(0, 1fr) 144px; align-items: center; gap: 18px; padding: 5px 10px; margin: 0 -10px; border-radius: 12px; transition: background-color .25s; }
+.kinds li[data-chosen] { background: light-dark(#fff6c9, #34311c); }
+.kinds li > button { display: grid; min-height: 48px; align-content: center; padding: 0; border: 0; background: none; text-align: left; line-height: 1.3; }
+.kinds li > button span, .kinds li > p span { color: var(--muted); font-size: 15px; }
+.kinds li > p { display: grid; text-align: right; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kinds-lane { position: relative; height: 46px; border-radius: 8px; overflow: clip; cursor: pointer; background: linear-gradient(90deg, var(--sunken) var(--now), color-mix(in oklab, var(--sunken) 50%, transparent) 0); }
+.kinds-lane::after { content: ''; position: absolute; inset-block: 0; left: var(--now); width: 2px; margin-left: -1px; background: var(--text); }
+.kinds-lane > div { position: absolute; inset-block: 0; left: var(--now); width: 100%; will-change: transform; }
+.kinds-lane hr { position: absolute; inset-block: 0; margin: 0; border: 0; border-left: 2px dotted var(--muted); }
+.kinds-lane i, .kinds-key i { border-radius: 2px; background: var(--bad); }
+.kinds-lane i { position: absolute; bottom: 0; width: 4px; height: 13px; margin-left: -2px; transform-origin: bottom; animation: mark .4s var(--spring); }
+.kinds-lane i[data-ok] { bottom: 6px; height: 34px; background: var(--p1); }
+.kinds-lane i[data-wait] { background: none; box-shadow: inset 0 0 0 1.5px var(--p1); }
+.kinds-lane i[data-row] { bottom: 31px; height: 11px; margin: 0; border-radius: 4px; transform-origin: left; animation-name: stretch; }
+.kinds-lane i[data-row='1'] { bottom: 17px; }
+.kinds-key i { width: 5px; height: 9px; align-self: end; margin-bottom: 5px; }
+.kinds-key i[data-ok], .kinds-key i[data-wait] { height: 17px; background: var(--p1); }
+.kinds-key i[data-wait] { background: none; box-shadow: inset 0 0 0 1.5px var(--p1); }
+.kinds-key i[data-now] { width: 2px; height: 20px; border-radius: 0; background: var(--text); margin-bottom: 3px; }
+@keyframes mark { from { transform: scaleY(0); } }
+@keyframes stretch { from { transform: scaleX(0); } }
+.kinds figcaption { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(20px, 4vw, 56px); align-items: center; margin-top: 20px; padding-top: 24px; border-top: 1px solid var(--line); }
+.kinds figcaption h3 { font: 700 24px/1.25 var(--serif); }
+.kinds figcaption p { margin-top: 10px; min-height: 3em; max-width: 36em; }
+.kinds figcaption p + p { min-height: 0; }
+.kinds .code-bar > span { color: #a0abc0; font-size: 15px; }
+
+.parts { display: grid; gap: 10px; margin-top: 20px; font-size: 18px; color: var(--muted); }
+.parts li { padding-left: 20px; border-left: 4px solid var(--yellow); }
+.parts strong { color: var(--text); }
+.buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.buttons .button:not(.strong) { color: var(--text); }
+
 .recent { padding: clamp(20px, 2.6vw, 32px); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
 .recent h3 { font: 600 17px var(--sans); letter-spacing: 0; }
 .recent li { padding: 16px 0; border-bottom: 1px solid var(--line); }
@@ -413,6 +455,7 @@ th, td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); white-sp
 .plain { display: grid; gap: 6px; }
 .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 40px; }
 .controls > div { flex: 0 1 340px; }
+.controls > .kind { display: grid; gap: 6px; flex: 0 1 240px; }
 .controls label { display: flex; justify-content: space-between; font-weight: 600; }
 .joined { display: flex; gap: 8px; }
 .joined input { flex: 1; text-overflow: ellipsis; }
@@ -434,6 +477,7 @@ th, td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); white-sp
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .fields label:not(.check) { display: grid; gap: 6px; font-weight: 500; }
 .fields .wide { grid-column: 1 / -1; }
+.fields .hint { font-weight: 400; color: var(--muted); }
 fieldset { padding: 0; border: 0; display: flex; flex-wrap: wrap; gap: 0 22px; }
 legend { font-weight: 500; }
 .check { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; }
@@ -479,6 +523,7 @@ legend { font-weight: 500; }
   .lamp { grid-column: 2; grid-row: 1 / 3; }
   .switch { grid-column: 3; grid-row: 1 / 3; }
   .teams li { grid-template-columns: minmax(0, 1fr); }
+  .kinds li { grid-template-columns: 190px minmax(0, 1fr) 140px; gap: 14px; }
 }
 
 @media (max-width: 988px) {
@@ -528,6 +573,17 @@ legend { font-weight: 500; }
   .story-view { top: 58px; height: calc(100dvh - 58px); }
   .lane { grid-template-columns: 74px minmax(0, 1fr); gap: 10px; }
   .lane > span { font-size: 16px; }
+  .kinds { padding: 16px 14px; }
+  .kinds-key { margin-left: 0; width: 100%; }
+  .kinds li { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 6px 8px 8px; margin: 0 -8px; }
+  .kinds li > button { min-height: 44px; }
+  .kinds-lane { grid-area: 2 / 1 / auto / -1; height: 40px; }
+  .kinds-lane i { width: 2.4px; margin-left: -1.2px; }
+  .kinds-lane i[data-ok] { bottom: 5px; height: 30px; }
+  .kinds-lane i[data-row] { bottom: 27px; height: 9px; }
+  .kinds-lane i[data-row='1'] { bottom: 15px; }
+  .kinds figcaption { grid-template-columns: minmax(0, 1fr); }
+  .kinds figcaption p { min-height: 0; }
   .budget figcaption { flex-direction: column; align-items: flex-start; }
   .panel { padding: 18px; }
   .code-bar { gap: 8px; padding: 6px 8px 6px 16px; }

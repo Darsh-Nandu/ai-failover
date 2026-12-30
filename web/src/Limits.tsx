@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import type { Client, Info, Workspace } from './api.ts';
+import type { Client, Info, RateType, Workspace } from './api.ts';
 import { Code } from './Code.tsx';
 import { clock, count, day, isToday, many, usd } from './format.ts';
 import { CopyButton } from './hooks.tsx';
+import { RATE_TYPES } from './kinds.ts';
 import { Meter } from './Overview.tsx';
 
 /** What a visitor may do, and the key of the workspace. */
@@ -44,10 +45,17 @@ export function Limits({ client, workspace, visitors, base, simulated, refresh, 
                 <label htmlFor="rpm">Requests per minute <output>{rpm}</output></label>
                 <input id="rpm" type="range" min={1} max={visitors.rpm} value={rpm} onChange={(e) => setRpm(Number(e.target.value))} onPointerUp={() => void save({ rpm })} onKeyUp={() => void save({ rpm })} />
               </div>
+              <div className="kind">
+                <label htmlFor="rate-type">How they are counted</label>
+                <select id="rate-type" value={team.rate_type} onChange={(e) => void save({ rate_type: e.target.value as RateType })}>
+                  {RATE_TYPES.map(([type, name]) => <option key={type} value={type}>{name}</option>)}
+                </select>
+              </div>
               <button type="button" className="button" onClick={() => void save({ budget_usd: empty ? visitors.budget_usd : 0 })}>
                 {empty ? `Give me ${usd(visitors.budget_usd)} again` : 'Take my budget away'}
               </button>
             </div>
+            <p className="muted">{RATE_TYPES.find(([type]) => type === team.rate_type)![2]}</p>
             <p className="muted">{empty ? 'Your budget is empty now. Ask something, and the gateway refuses it before it costs anything.' : 'Try what your app gets when the money is gone: take the budget away and ask something.'}</p>
           </>
         )}

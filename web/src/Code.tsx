@@ -37,23 +37,32 @@ console.log(reply.choices[0].message.content);`,
   }'`,
 };
 
-export function Code({ base, secret, model }: { base: string; secret: string | null; model: string }) {
-  const [language, setLanguage] = useState<Language>('Python');
-  const shown = SAMPLES[language](base, secret ? `${secret.slice(0, 9)}…` : 'YOUR_KEY', model);
-  const full = SAMPLES[language](base, secret ?? 'YOUR_KEY', model).replace(/^\+/gm, '');
+/** Examples behind tabs. `full` is what gets copied, if that is not what is shown. */
+export function Samples({ samples, label }: { samples: Record<string, { shown: string; full?: string }>; label: string }) {
+  const names = Object.keys(samples);
+  const [chosen, setChosen] = useState(names[0]!);
+  const { shown, full = shown } = samples[chosen]!;
   return (
     <div className="code">
       <div className="code-bar">
-        <div role="tablist" aria-label="Language">
-          {(Object.keys(SAMPLES) as Language[]).map((l) => (
-            <button type="button" role="tab" key={l} aria-selected={l === language} onClick={() => setLanguage(l)}>{l}</button>
+        <div role="tablist" aria-label={label}>
+          {names.map((name) => (
+            <button type="button" role="tab" key={name} aria-selected={name === chosen} onClick={() => setChosen(name)}>{name}</button>
           ))}
         </div>
-        <CopyButton text={full} label="Copy" />
+        <CopyButton text={full.replace(/^\+/gm, '')} label="Copy" />
       </div>
-      <pre tabIndex={0} aria-label={`${language} example`}><code>
+      <pre tabIndex={0} aria-label={`${chosen} example`}><code>
         {shown.split('\n').map((line, i) => <span key={i} data-new={line.startsWith('+') || undefined}>{line.replace(/^\+/, '') || ' '}{'\n'}</span>)}
       </code></pre>
     </div>
   );
+}
+
+/** How an app uses the gateway. The key is shortened on the screen, but not in the copy. */
+export function Code({ base, secret, model }: { base: string; secret: string | null; model: string }) {
+  const samples = Object.entries(SAMPLES).map(([name, write]) => [name, {
+    shown: write(base, secret ? `${secret.slice(0, 9)}…` : 'YOUR_KEY', model), full: write(base, secret ?? 'YOUR_KEY', model),
+  }]);
+  return <Samples label="Language" samples={Object.fromEntries(samples)} />;
 }
